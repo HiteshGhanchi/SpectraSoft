@@ -21,9 +21,13 @@ from import_data.constants import (
     ELEMENT_CHANNEL_COUNT,
     ELEMENT_SELECT_DELAY_SECONDS,
     RESET_HOLD_SECONDS,
+    PORT_B_BIT_PULSE_MS,
+    PORT_B_RESET_BITS,
+    PORT_B_RESET_SETTLE_MS,
+    PORT_B_START_BIT,
+    PORT_B_STOP_BIT,
     SOURCE_CODE_MAX,
     SOURCE_CODE_MIN,
-    SOURCE_PORT_CONTROL_BITS,
 )
 from core.analysis.channel_identity import channel_result_key
 from core.hardware.interfaces.spectrometer import SpectrometerController
@@ -58,7 +62,35 @@ class UARTSpectrometerController(SpectrometerController):
             return False
         return self._delay_ms(RESET_HOLD_SECONDS * 1000)
 
+    def pulse_stop_bit(self) -> bool:
+        """STOP bit (0x10) HIGH for 1 s, then Port B back to 0x00."""
+        if not self._send_command(f"O,B,{PORT_B_STOP_BIT:02X}"):
+            return False
+        if not self._delay_ms(PORT_B_BIT_PULSE_MS):
+            return False
+        return self._send_command("O,B,00")
+
+    def set_stop_bit_on(self) -> bool:
+        """Set the STOP bit HIGH and leave it there."""
+        return self._send_command(f"O,B,{PORT_B_STOP_BIT:02X}")
+
+    def _pulse_start_bit(self, source_nibble: int) -> bool:
+        """RESET -> 100 ms -> START (+source) -> 1 s -> RESET (+source)."""
+        reset_byte = source_nibble | PORT_B_RESET_BITS
+        start_byte = source_nibble | PORT_B_START_BIT
+        if not self._send_command(f"O,B,{reset_byte:02X}"):
+            return False
+        if not self._delay_ms(PORT_B_RESET_SETTLE_MS):
+            return False
+        if not self._send_command(f"O,B,{start_byte:02X}"):
+            return False
+        if not self._delay_ms(PORT_B_BIT_PULSE_MS):
+            return False
+        return self._send_command(f"O,B,{reset_byte:02X}")
+
     def argon_purge(self, purge_sec: float) -> bool:
+        if not self._pulse_start_bit(0):
+            return False
         if not self._send_command("O,A,CB"):
             return False
         return self._delay_ms(purge_sec * 1000)
@@ -70,8 +102,8 @@ class UARTSpectrometerController(SpectrometerController):
         if not SOURCE_CODE_MIN <= int(source_code) <= SOURCE_CODE_MAX:
             return False
 
-        port_b_value = (int(source_code) << 3) | SOURCE_PORT_CONTROL_BITS
-        if not self._send_command(f"O,B,{port_b_value:02X}"):
+        # Source code sits in bits 0-3, unshifted.
+        if not self._pulse_start_bit(int(source_code)):
             return False
 
         return self._delay_ms(preburn_ms)
@@ -84,7 +116,8 @@ class UARTSpectrometerController(SpectrometerController):
         if not self._delay_ms(integ_ms):
             return results
 
-        if not self._send_command("O,B,16"):
+        # STOP bit pulse at measure begin
+        if not self.pulse_stop_bit():
             return results
 
         for index, element in enumerate(elements):
@@ -157,8 +190,16 @@ class UARTSpectrometerController(SpectrometerController):
         self.transport.close()
 
     def _delay_ms(self, milliseconds: float) -> bool:
-        """Use the MCU's non-blocking ``T,<ms>`` command for timing."""
-        return self._send_command(f"T,{max(0, int(milliseconds))}")
+        """Wait on the PC, exactly like the proven Major_code2 test app.
+
+        The firmware ACKs ``T,<ms>`` immediately but then holds the *next*
+        command until the delay expires, while the next ACK is only awaited
+        for ``_send_command``'s timeout (1 s). Any delay of ~1 s or more
+        (argon purge, the 1 s START/STOP pulses, long preburn/integration)
+        therefore timed out. Sleeping here keeps the MCU free to ACK at once.
+        """
+        time.sleep(max(0.0, float(milliseconds)) / 1000.0)
+        return True
 
     def _send_command(self, command: str, timeout: float = 1.0) -> bool:
         if not self.transport.write_line(command):

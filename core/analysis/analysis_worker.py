@@ -10,15 +10,8 @@ This is the "sanity check" job used to verify:
 - ATT values are programmed
 - ADC/intensity values are displayed
 
-Important development mode:
-- The MCU is still connected.
-- Real UART commands are still sent.
-- Real MCU sequence still runs.
-- If SIMULATION_FROM_CSV = True, the final ADC/intensity data displayed
-  in Job 5 is taken from CSV instead of the MCU ADC result.
-
-This is useful when the MCU is connected but the main spectrometer machine
-is not connected yet, causing MCU ADC readings to be 0.
+All displayed ADC/intensity data comes from the MCU's real ADC readings;
+there is no simulated or file-based data path.
 """
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -42,30 +35,12 @@ from core.persistence.matrix_correction_repository import (
     get_authoritative_matrix_correction_keys,
 )
 
-import pandas as pd
-import os
 
 from import_data.constants import (
     ADC_MAX_VALUE,
     ADC_OVERFLOW_RATIO,
     PERCENT_SCALE,
 )
-
-
-# ============================================================================
-# Job 5 Simulation Settings
-# ============================================================================
-
-# True:
-#   MCU still receives all commands, but displayed data comes from CSV.
-#
-# False:
-#   Displayed data comes from actual MCU ADC readings.
-SIMULATION_FROM_EXCEL = False
-
-# CSV file path.
-# If relative, it is resolved from the project root.
-SIMULATION_EXCEL_PATH = "simulation_data.csv"
 
 
 class AnalysisWorker(QThread):
@@ -116,7 +91,7 @@ class AnalysisWorker(QThread):
         2. Connect to MCU
         3. Program ATT values
         4. Run real MCU sequence
-        5. If simulation enabled, replace ADC/intensity data from CSV
+        5. Convert the real ADC readings to intensities
         6. Emit result to Job5RunPage
         """
         controller: Optional[SpectrometerController] = None
@@ -187,36 +162,15 @@ class AnalysisWorker(QThread):
                 self.error.emit("Aborted by user.")
                 return
 
-            # ── Step 5: Decide real ADC or CSV simulation output ────────
-            if SIMULATION_FROM_EXCEL:
-                self.progress.emit("Using Excel simulation data...", 82)
+            # ── Step 5: Process the real MCU ADC readings ───────────────
+            self.progress.emit("Processing intensities...", 85)
 
-                simulated_intensities = self._load_simulated_intensities_from_excel()
+            raw_adc_by_channel = raw_adc_from_mcu
+            intensities_by_channel = self._apply_ise_ratio(raw_adc_by_channel)
 
-                # Keep approximate raw_adc as well for reporting/debugging.
-                # The UI displays intensities.
-                raw_adc_by_channel = self._make_raw_adc_from_display_values(
-                    simulated_intensities
-                )
-                intensities_by_channel = simulated_intensities
-
-                overflows = self._check_intensity_overflows(
-                    self._legacy_channel_values(intensities_by_channel, channel_rows)
-                )
-
-                print("[JOB5] MCU raw ADC was read but display data was replaced by Excel.", flush=True)
-                print(f"[JOB5] MCU raw ADC: {raw_adc_from_mcu}", flush=True)
-                print(f"[JOB5] CSV intensities: {intensities_by_channel}", flush=True)
-
-            else:
-                self.progress.emit("Processing intensities...", 85)
-
-                raw_adc_by_channel = raw_adc_from_mcu
-                intensities_by_channel = self._apply_ise_ratio(raw_adc_by_channel)
-
-                overflows = self._check_raw_adc_overflows(
-                    self._legacy_channel_values(raw_adc_by_channel, channel_rows)
-                )
+            overflows = self._check_raw_adc_overflows(
+                self._legacy_channel_values(raw_adc_by_channel, channel_rows)
+            )
 
             raw_adc = self._legacy_channel_values(raw_adc_by_channel, channel_rows)
             results = self._legacy_channel_values(intensities_by_channel, channel_rows)
@@ -237,7 +191,6 @@ class AnalysisWorker(QThread):
                     intensities_by_channel,
                 ),
                 "overflows": overflows,
-                "simulation": SIMULATION_FROM_EXCEL,
             })
 
         except Exception as e:
@@ -290,171 +243,6 @@ class AnalysisWorker(QThread):
 
         finally:
             session.close()
-
-    # =========================================================================
-    # Excel Simulation
-    # =========================================================================
-
-    def _resolve_simulation_excel_path(self) -> str:
-
-        if os.path.isabs(SIMULATION_EXCEL_PATH):
-            return SIMULATION_EXCEL_PATH
-
-        project_root = os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__))
-        )
-
-        return os.path.join(
-            project_root,
-            SIMULATION_EXCEL_PATH
-        )
-
-
-    def _load_simulated_intensities_from_excel(self) -> dict:
-        """
-        Workbook:
-
-            simulation_data.xlsx
-
-        Sheets:
-
-            SUS
-            CARBON_STEEL
-            CAST_IRON
-
-        Sheet Format:
-
-            ITG | ELE | SAMPLE001 | SAMPLE002 | SAMPLE003
-
-        Example:
-
-            ITG,ELE,SAMPLE001,SAMPLE002
-            1,FE,0.851,0.850
-            2,CR,0.174,0.170
-            3,NI,0.083,0.081
-        """
-
-        path = self._resolve_simulation_excel_path()
-
-        if not os.path.exists(path):
-            raise FileNotFoundError(
-                f"Simulation workbook not found:\n{path}"
-            )
-
-        group_name = str(
-            self._group_data.get("group_name", "")
-        ).strip()
-
-        if not group_name:
-            raise ValueError(
-                "Analytical group name not found."
-            )
-
-        try:
-            df = pd.read_excel(
-                path,
-                sheet_name=group_name
-            )
-
-        except Exception:
-            raise ValueError(
-                f"Workbook does not contain sheet:\n{group_name}"
-            )
-
-        columns = [str(c).strip() for c in df.columns]
-
-        if len(columns) < 3:
-            raise ValueError(
-                f"Sheet '{group_name}' must contain:\n"
-                "ITG,ELE,<Sample Columns>"
-            )
-
-        sample_name = (
-            self.params.get("sample_name", "")
-            .strip()
-            .upper()
-        )
-
-        value_column = columns[2]
-
-        for col in columns[2:]:
-            if col.upper() == sample_name:
-                value_column = col
-                break
-
-        page3 = self._group_data.get(
-            "page_03_channel",
-            []
-        )
-
-        itg_to_key = {}
-
-        for index, entry in enumerate(normalized_channel_rows(page3)):
-
-            itg = str(
-                entry.get("itg", "")
-            ).strip()
-
-            if not itg:
-                continue
-
-            itg_to_key[itg] = channel_result_key(entry, index)
-
-        results = {}
-
-        for _, row in df.iterrows():
-
-            try:
-                itg = str(int(row["ITG"])).strip()
-            except Exception:
-                continue
-
-            if itg not in itg_to_key:
-                continue
-
-            try:
-                value = float(row[value_column])
-            except Exception:
-                continue
-
-            results[itg_to_key[itg]] = value
-
-        if not results:
-            raise ValueError(
-                f"No simulation data loaded for group '{group_name}'."
-            )
-
-        return results
-
-    def _make_raw_adc_from_display_values(self, values: dict) -> dict:
-        """
-        Make approximate raw ADC values from display values.
-
-        If value is 0.0 to 1.0:
-            Treat as normalized intensity and convert to ADC counts.
-
-        If value is greater than 1.0:
-            Treat as already ADC-like and clamp to the configured ADC maximum.
-
-        This is mainly for reporting/debugging while CSV simulation is enabled.
-        """
-        raw_adc = {}
-
-        for name, value in values.items():
-            try:
-                v = float(value)
-            except (TypeError, ValueError):
-                v = 0.0
-
-            if 0.0 <= v <= 1.0:
-                adc = int(round(v * ADC_MAX_VALUE))
-            else:
-                adc = int(round(v))
-
-            adc = max(0, min(ADC_MAX_VALUE, adc))
-            raw_adc[name] = adc
-
-        return raw_adc
 
     # =========================================================================
     # Processing
@@ -597,25 +385,6 @@ class AnalysisWorker(QThread):
                 adc = 0
 
             if adc >= overflow_limit:
-                overflows.append(name)
-
-        return overflows
-
-    def _check_intensity_overflows(self, intensities: dict) -> list:
-        """
-        Check overflow using displayed intensity values.
-
-        Used mainly for CSV simulation where values are already display values.
-        """
-        overflows = []
-
-        for name, value in intensities.items():
-            try:
-                v = float(value)
-            except (TypeError, ValueError):
-                v = 0.0
-
-            if v > ADC_OVERFLOW_RATIO:
                 overflows.append(name)
 
         return overflows

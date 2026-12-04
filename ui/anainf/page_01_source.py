@@ -20,7 +20,7 @@ Rules:
 - All values are stored in the page_01_source JSON field
 
 Source Types (from Source Codes table):
-  - 1: Normal Spark (standard for most elements)
+  - 9: Normal Spark (standard for most elements)
   - 3: Combined Spark (for trace elements like P, S)
   - 4: Oscillation Spark (for gray cast iron)
   - 5: High Power Spark (for carbon in steel)
@@ -29,7 +29,7 @@ Source Types (from Source Codes table):
 Saved JSON example:
 {
     "purge_seq1": "3",
-    "source_seq1": "1: Normal Spark",
+    "source_seq1": "9: Normal Spark",
     "source_seq2": "2: High Power Spark",
     "source_seq3": "0: Fatigue Lamp",
     "source_clean": "5: Cleaning Spark",

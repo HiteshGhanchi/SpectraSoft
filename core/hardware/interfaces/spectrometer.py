@@ -16,6 +16,14 @@ class SpectrometerController(Protocol):
         """Reset and enable the instrument source."""
         ...
 
+    def pulse_stop_bit(self) -> bool:
+        """Pulse the Port B STOP bit high for 1 s, then low."""
+        ...
+
+    def set_stop_bit_on(self) -> bool:
+        """Set the Port B STOP bit high and leave it high."""
+        ...
+
     def argon_purge(self, purge_sec: float) -> bool:
         """Purge the spark stand with argon."""
         ...

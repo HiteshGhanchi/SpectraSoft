@@ -1,0 +1,321 @@
+{
+  "analytical_group": "LAS 2023",
+  "page": "channel_information",
+  "channels": [
+    {
+      "ele_name": "ele1",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele2",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele3",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele4",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele5",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele6",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele7",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele8",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele9",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele10",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele11",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele12",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele13",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele14",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele15",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele16",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele17",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele18",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele19",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele20",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele21",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele22",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele23",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele24",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele25",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele26",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele27",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele28",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele29",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele30",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele31",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele32",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele33",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele34",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele35",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele36",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele37",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele38",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele39",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele40",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele41",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele42",
+      "seq": "2",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele43",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele44",
+      "seq": "3",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    },
+    {
+      "ele_name": "ele45",
+      "seq": "1",
+      "w_no": "",
+      "internal_element": "",
+      "internal_value": ""
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from core.hardware.attenuator_programmer import AttenuatorProgrammer
 from import_data.constants import ELEMENT_CHANNEL_COUNT, UART_BAUD_RATE
@@ -18,6 +19,14 @@ class FakeController:
 
     def reset(self):
         self.calls.append(("reset",))
+        return True
+
+    def pulse_stop_bit(self):
+        self.calls.append(("pulse_stop_bit",))
+        return True
+
+    def set_stop_bit_on(self):
+        self.calls.append(("set_stop_bit_on",))
         return True
 
     def argon_purge(self, purge_sec):
@@ -79,6 +88,13 @@ class ADCTransport(FakeTransport):
 
 
 class HardwareAbstractionTests(unittest.TestCase):
+    def setUp(self):
+        # Delays are PC-side sleeps (as in Major_code2); record instead of waiting.
+        self.sleeps = []
+        patcher = mock.patch("time.sleep", side_effect=self.sleeps.append)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_sequence_engine_uses_semantic_controller_operations(self):
         controller = FakeController()
         engine = SequenceEngine(controller)
@@ -112,7 +128,8 @@ class HardwareAbstractionTests(unittest.TestCase):
             transport.commands[:4],
             ["O,A,C2", "O,A,9E", "O,A,00", "O,B,16"],
         )
-        self.assertEqual(transport.commands[-4:], ["O,A,00", "T,100", "O,A,47", "O,A,47"])
+        self.assertEqual(transport.commands[-3:], ["O,A,00", "O,A,47", "O,A,47"])
+        self.assertEqual(self.sleeps[-1], 0.1)
 
     def test_uart_protocol_keeps_same_element_rows_separate_by_ar_number(self):
         transport = ADCTransport()
@@ -134,7 +151,69 @@ class HardwareAbstractionTests(unittest.TestCase):
 
         self.assertTrue(controller.prespark(0xB, 10))
 
-        self.assertEqual(transport.commands, ["O,A,C9", "O,B,5A", "T,10"])
+        # C9, RESET+src, 100ms, START+src, 1s, RESET+src, preburn
+        self.assertEqual(
+            transport.commands,
+            ["O,A,C9", "O,B,3B", "O,B,2B", "O,B,3B"],
+        )
+        self.assertEqual(self.sleeps, [0.1, 1.0, 0.01])
+
+    def test_uart_protocol_argon_purge_and_stop_pulse(self):
+        transport = FakeTransport()
+        controller = UARTSpectrometerController(transport)
+
+        self.assertTrue(controller.argon_purge(3))
+        self.assertEqual(
+            transport.commands,
+            ["O,B,30", "O,B,20", "O,B,30", "O,A,CB"],
+        )
+        self.assertEqual(self.sleeps, [0.1, 1.0, 3.0])
+
+        transport.commands.clear()
+        self.assertTrue(controller.pulse_stop_bit())
+        self.assertEqual(transport.commands, ["O,B,10", "O,B,00"])
+        self.assertEqual(self.sleeps[-1], 1.0)
+
+        transport.commands.clear()
+        self.assertTrue(controller.set_stop_bit_on())
+        self.assertEqual(transport.commands, ["O,B,10"])
+
+    def test_full_sequence_port_b_stream_and_reset_between_start_and_stop(self):
+        transport = ADCTransport()
+        engine = SequenceEngine(UARTSpectrometerController(transport))
+        page1 = {
+            "purge_seq1": "1",
+            "source_seq1": "9: Normal Spark",
+            "preburn_seq1": "200",
+            "integ_seq1": "300",
+            "integ_seq2": "0",
+            "integ_seq3": "0",
+            "clean_value": "0",
+        }
+        results = engine.execute_full_sequence(
+            page1, [{"seq": "1", "itg": 1, "ele": "FE"}]
+        )
+
+        self.assertEqual(results, {"FE": 123})
+        self.assertFalse([c for c in transport.commands if c.startswith("T,")])
+
+        port_b = [int(c[4:], 16) for c in transport.commands if c.startswith("O,B,")]
+        self.assertEqual(
+            port_b,
+            [
+                0x10, 0x00,              # pre-run STOP pulse
+                0x30, 0x20, 0x30,        # argon: RESET, START, RESET
+                0x39, 0x29, 0x39,        # prespark: RESET, START, RESET (+9)
+                0x10, 0x00,              # measure-begin STOP pulse
+                0x10, 0x00,              # post-integration STOP pulse
+                0x10,                    # STOP left on after clean
+            ],
+        )
+
+        # START must never go straight to STOP (or STOP straight to START).
+        for before, after in zip(port_b, port_b[1:]):
+            self.assertFalse(before & 0x30 == 0x20 and after & 0x30 == 0x10)
+            self.assertFalse(before & 0x30 == 0x10 and after & 0x30 == 0x20)
 
     def test_sequence_engine_parses_hex_source_selection(self):
         self.assertEqual(SequenceEngine._source_code_from_selection("B: Custom"), 0xB)

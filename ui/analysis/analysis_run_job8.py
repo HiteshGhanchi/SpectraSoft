@@ -15,7 +15,7 @@ Workflow:
 
 Important:
 - Target values filed into Page 4 are processed intensities, not raw ADC.
-- AnalysisWorker handles real MCU communication and CSV simulation override.
+- AnalysisWorker handles real MCU communication.
 - Empty H/L/K values on Page 4 are allowed and skipped.
 - "*" in H/L/K means intentionally excluded / internal-standard anchor and is skipped.
 """
