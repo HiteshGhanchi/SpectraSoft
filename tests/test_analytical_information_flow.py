@@ -360,7 +360,7 @@ class AnalyticalInformationFlowTests(unittest.TestCase):
         session.get.return_value = None
         with patch(
             "ui.anainf.page_01_source._load_source_options",
-            return_value=["1: Normal Spark"],
+            return_value=["9: Normal Spark"],
         ), patch(
             "ui.anainf.page_01_source.get_session",
             return_value=session,

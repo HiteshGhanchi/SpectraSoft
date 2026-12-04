@@ -4,6 +4,7 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from import_data.constants import DEFAULT_SOURCE_CODE, SOURCE_CODE_MAX, SOURCE_CODE_MIN
+from core.analysis.channel_identity import channel_display_name
 from core.hardware.interfaces.spectrometer import SpectrometerController
 
 
@@ -25,6 +26,9 @@ class SequenceEngine:
     def execute_reset(self) -> bool:
         self._progress("Resetting hardware...", 5)
         return self.controller.reset()
+
+    def execute_stop_pulse(self) -> bool:
+        return self.controller.pulse_stop_bit()
 
     def execute_argon_purge(self, purge_sec: float) -> bool:
         self._progress(f"Argon purge ({purge_sec}s)...", 10)
@@ -52,7 +56,7 @@ class SequenceEngine:
         for idx, element in enumerate(elements):
             ar_no = element.get("ar_no", idx + 1)
             itg_no = element.get("itg", "")
-            name = element.get("ele", f"ele{element.get('itg', 0)}")
+            name = channel_display_name(element, idx)
             percent = 20 + int((idx + 1) / len(elements) * 60)
             self._progress(
                 f"Reading AR {ar_no} / ITG {itg_no}: {name}...",
@@ -81,6 +85,12 @@ class SequenceEngine:
 
         self._progress("Starting sequence...", 0)
         all_results: Dict[str, int] = {}
+
+        # Step 0: STOP-bit pulse before anything else runs.
+        self._progress("Stop-bit pulse (pre-run)...", 1)
+        if not self.execute_stop_pulse():
+            self._progress("Stop-bit pulse failed!", 0)
+            return all_results
 
         if not self.execute_reset():
             self._progress("Reset failed!", 0)
@@ -119,9 +129,22 @@ class SequenceEngine:
                 all_results.update(self.execute_integration(integ_ms, seq_elements))
             time.sleep(0.2)
 
+            # Post-integration STOP-bit pulse, every sequence.
+            if not self.execute_stop_pulse():
+                self._progress(f"Post-integration stop-bit pulse failed in SEQ{seq_num}", 0)
+                return all_results
+            time.sleep(0.2)
+
         clean_ms = int(page1_data.get("clean_value", 0))
         self.execute_clean(clean_ms)
         time.sleep(0.2)
+
+        # STOP bit ON (left high) after Clean, before Shutdown.
+        if not self.controller.set_stop_bit_on():
+            self._progress("Stop-bit ON failed!", 0)
+            return all_results
+        time.sleep(0.2)
+
         self.execute_shutdown()
 
         self._progress("Sequence complete!", 100)

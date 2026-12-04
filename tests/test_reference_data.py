@@ -25,8 +25,8 @@ class ReferenceDataTests(unittest.TestCase):
         self.assertEqual(self.session.query(MasterElement).count(), ELEMENT_CHANNEL_COUNT)
         self.assertEqual(self.session.query(SourceCode).count(), SOURCE_CODE_COUNT)
         self.assertEqual(self.session.get(MasterElement, 1).ele_name, "FE")
-        self.assertEqual(self.session.get(SourceCode, 1).name, "Normal Spark")
-        self.assertEqual(self.session.get(SourceCode, 11).name, "")
+        self.assertEqual(self.session.get(SourceCode, 9).name, "Normal Spark")
+        self.assertEqual(self.session.get(SourceCode, 1).name, "")
 
     def test_seed_does_not_overwrite_existing_configuration(self):
         seed_reference_data(self.session)

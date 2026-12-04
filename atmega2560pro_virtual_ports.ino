@@ -31,13 +31,13 @@
 const uint8_t PORTA_PINS[8] = {22, 23, 24, 25, 26, 27, 28, 29};
 
 // Port B — 7 digital output bits (only 7 LSBs used, MSB ignored)
-const uint8_t PORTB_PINS[7] = {30, 31, 32, 33, 34, 35, 36};
+const uint8_t PORTB_PINS[7] = {32, 33, 34, 35, 36, 37, 38};
 
 // Pulse pin — toggled briefly every time PortA value changes
-const uint8_t PULSE_PIN = 37;
+const uint8_t PULSE_PIN = 30;
 
 // ADC input pins — 12 bits read as individual digital lines
-const uint8_t INPUT_PINS[12] = {38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49};
+const uint8_t INPUT_PINS[12] = {54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65};
 
 // Built-in LED — heartbeat toggle on every processed command
 const uint8_t DEBUG_LED = 13;
@@ -77,7 +77,7 @@ void setup() {
   for (int i = 0; i < 12; i++) {
     pinMode(INPUT_PINS[i], INPUT);
   }
-
+  writePortB(0);
   Serial.println("# Spectroscopy Controller Ready.");
 }
 

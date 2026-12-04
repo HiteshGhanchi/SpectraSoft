@@ -6,7 +6,7 @@ This page displays drift-corrected intensities.
 Workflow:
 1. User enters sample name.
 2. User presses Start one or more times to collect burns.
-3. AnalysisWorker runs the same hardware/simulation flow as Job 5.
+3. AnalysisWorker runs the same hardware flow as Job 5.
 4. AnalysisWorker returns pre-correction intensities.
 5. CorrectionEngine applies Page 4 drift correction:
 
@@ -18,7 +18,6 @@ Important:
 - Raw ADC is not displayed here.
 - Page 3 ISE/normalization happens in AnalysisWorker.
 - Page 4 α, β, k correction happens through CorrectionEngine.
-- Simulation from CSV still works through AnalysisWorker.
 """
 
 from PyQt6.QtWidgets import (

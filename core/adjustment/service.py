@@ -178,7 +178,7 @@ class AttenuatorAdjustmentRunner:
                 raise RuntimeError("Instrument reset failed")
 
             purge_sec = float(group_condition.get("purge_seq1", 0) or 0)
-            source_selection = group_condition.get(f"source_seq{seq}", "1: Normal Spark")
+            source_selection = group_condition.get(f"source_seq{seq}", "9: Normal Spark")
             source_code = SequenceEngine._source_code_from_selection(source_selection)
             preburn_ms = int(group_condition.get(f"preburn_seq{seq}", 0) or 0)
 
