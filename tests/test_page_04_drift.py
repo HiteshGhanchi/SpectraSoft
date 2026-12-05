@@ -187,3 +187,26 @@ class SaveBeforeJobTests(unittest.TestCase):
         page._validate = lambda: False
         self.assertFalse(DriftCorrectionPage._save_before_job(page))
         self.assertEqual(calls, ["save"])
+
+
+class SavedArNumberTests(unittest.TestCase):
+    def test_page_4_rows_use_the_ar_number_saved_on_page_3(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest.mock import Mock, patch
+        from ui.anainf.page_04_drift import DriftCorrectionPage
+
+        QApplication.instance() or QApplication([])
+        with patch.object(DriftCorrectionPage, "_load", lambda self: None):
+            page = DriftCorrectionPage(Mock(), 1, "G")
+        group = Mock(page_03_channel=[
+            {"ar_no": 1, "itg": "1", "ele": "FE", "name": "Fe", "ise_ref": 0},
+            {"ar_no": 4, "itg": "5", "ele": "C", "name": "C", "ise_ref": 0},
+        ])
+        session = Mock()
+        session.get.return_value = group
+
+        with patch("ui.anainf.page_04_drift.get_session", return_value=session):
+            rows = page._rows_from_page3()
+
+        self.assertEqual([r["ar_no"] for r in rows], ["1", "4"])

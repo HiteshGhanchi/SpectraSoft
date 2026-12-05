@@ -89,8 +89,9 @@ class Job7PageTests(unittest.TestCase):
         self.assertEqual(page.table.item(2, 1).text(), "12.00000")
         self.assertIsNone(page.table.item(0, 1))
 
-    def test_record_keeps_every_ar_and_names_only_for_unique_channels(self):
+    def test_record_keeps_every_ar_and_a_unique_key_for_each_channel(self):
         page = make_page()
+        page._keys = {1: "Fe", 2: "Mn#2", 3: "Mn#3", 4: "C"}
         group = Mock(page_05_wc_measurements={"measurements": [
             {"sample": "STD1", "burns": 9, "intensities": {"OLD": 1.0}},
             {"sample": "STD2", "burns": 1, "intensities": {}},
@@ -111,8 +112,9 @@ class Job7PageTests(unittest.TestCase):
             records["STD1"]["channel_intensities"],
             {"AR:1": 1.0, "AR:2": 8.0, "AR:3": 12.0, "AR:4": 3.0},
         )
-        self.assertEqual(records["STD1"]["intensities"], {"Fe": 1.0, "C": 3.0})
-        self.assertEqual(upsert.call_args.args[3], {"Fe": 1.0, "C": 3.0})
+        expected = {"Fe": 1.0, "Mn#2": 8.0, "Mn#3": 12.0, "C": 3.0}
+        self.assertEqual(records["STD1"]["intensities"], expected)
+        self.assertEqual(upsert.call_args.args[3], expected)
 
     def test_measuring_a_filed_standard_again_starts_a_new_set(self):
         page = make_page()

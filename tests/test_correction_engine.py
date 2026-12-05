@@ -233,6 +233,19 @@ class ChannelPipelineTests(unittest.TestCase):
         self.assertAlmostEqual(low["C"], 7.0)
         self.assertEqual(len([k for k in low if k == "Mn"]), 1)
 
+    def test_regression_curve_is_used_per_channel_key(self):
+        group = self.group()
+        group["page_05_active_coefficients"] = {
+            "MN#2": {"a": 0, "b": 0, "c": 5, "d": 0},
+            "MN#3": {"a": 0, "b": 0, "c": 7, "d": 0},
+        }
+
+        contents = CorrectionEngine(group).apply_working_curve_by_channel(
+            {"AR:2": 1.0, "AR:3": 1.0}
+        )
+
+        self.assertEqual(contents, {"AR:2": 5.0, "AR:3": 7.0})
+
     def test_stale_page_row_for_another_itg_is_ignored(self):
         group = self.group()
         group["page_04_drift"]["rows"][0]["itg"] = "99"

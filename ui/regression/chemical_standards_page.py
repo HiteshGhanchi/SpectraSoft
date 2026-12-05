@@ -53,6 +53,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
+from core.analysis.channel_identity import channel_keys
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.persistence.working_curve_repository import list_standards, sync_standards
@@ -303,8 +304,8 @@ class ChemicalStandardsPage(QWidget):
         """
         Load active element/display names from Page 3.
 
-        Uses the same display key as analysis jobs:
-            NAME if present, else ELE, else ITG fallback.
+        One entry per channel (AR number). A NAME shared by two channels (channel
+        skip) is shown as NAME#AR so each row keeps its own contents and curve.
         """
         self.element_names = []
 
@@ -314,15 +315,9 @@ class ChemicalStandardsPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for entry in group.page_03_channel:
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
-                    itg = str(entry.get("itg", "")).strip()
-
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                    if display_name:
-                        self.element_names.append(display_name)
+                self.element_names = [
+                    channel["key"] for channel in channel_keys(group.page_03_channel)
+                ]
 
         finally:
             session.close()

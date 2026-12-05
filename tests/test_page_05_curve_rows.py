@@ -17,7 +17,7 @@ from ui.anainf.page_05_working_curve import (
 def fresh(ar, itg, name, internal=False):
     return {
         "ar_no": str(ar), "itg": str(itg), "name": name, "element": name, "ele": name,
-        "internal": internal, "a": "0.00000000", "b": "0.00000000",
+        "key": name, "internal": internal, "a": "0.00000000", "b": "0.00000000",
         "c": "1.00000000", "d": "0.00000000",
         "yn": "I" if internal else "Y", "norm": "I" if internal else "Y",
         "skip": "", "point": "0.00000",
@@ -144,8 +144,10 @@ class PageBehaviourTests(unittest.TestCase):
         self.assertIn("AR-No. 2: a must be a number.", text)
         self.assertIn("same name", text)
 
-    def test_shared_names_do_not_overwrite_the_regression_store(self):
-        page = self.make_page([fresh(1, 5, "MN"), fresh(2, 6, "MN"), fresh(3, 7, "CU")])
+    def test_each_channel_is_synced_to_the_regression_store_under_its_own_key(self):
+        rows = [fresh(1, 5, "MN"), fresh(2, 6, "MN"), fresh(3, 7, "CU")]
+        rows[0]["key"], rows[1]["key"] = "MN#1", "MN#2"
+        page = self.make_page(rows)
         session = Mock()
         session.get.return_value = Mock(page_05_wc={})
         with patch("ui.anainf.page_05_working_curve.get_session", return_value=session), \
@@ -153,7 +155,7 @@ class PageBehaviourTests(unittest.TestCase):
             page._save()
 
         synced = [call.args[2] for call in sync.call_args_list]
-        self.assertEqual(synced, ["CU"])
+        self.assertEqual(synced, ["MN#1", "MN#2", "CU"])
 
 
 if __name__ == "__main__":
@@ -187,11 +189,12 @@ class ActivatedCurveTests(unittest.TestCase):
         self.assertEqual(page.table.item(1, page.COL_D).text(), "-1.00000000")
         self.assertEqual(page.table.item(0, page.COL_C).text(), "1.00000000")
 
-    def test_activated_curve_is_not_applied_to_a_channel_skip_name(self):
-        page = self.make_page([fresh(1, 5, "MN"), fresh(2, 6, "MN")])
+    def test_activated_curve_goes_to_its_own_row_of_a_channel_skip(self):
+        rows = [fresh(1, 5, "MN"), fresh(2, 6, "MN")]
+        rows[0]["key"], rows[1]["key"] = "MN#1", "MN#2"
+        page = self.make_page(rows)
 
-        page._show_activated_curve("MN", (0.0, 0.0, 9.0, 0.0))
+        page._show_activated_curve("MN#2", (0.0, 0.0, 9.0, 0.0))
 
         self.assertEqual(page.table.item(0, page.COL_C).text(), "1.00000000")
-        self.assertEqual(page.table.item(1, page.COL_C).text(), "1.00000000")
-        self.assertIn("channel skip", page._show_msg.call_args.args[1])
+        self.assertEqual(page.table.item(1, page.COL_C).text(), "9.00000000")

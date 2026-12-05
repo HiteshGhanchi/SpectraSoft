@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
+from core.analysis.channel_identity import analytical_row_number
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from ui.theme import primary_button_style
@@ -465,7 +466,7 @@ class DriftCorrectionPage(QWidget):
                     k_sample = ""
 
                 rows.append({
-                    "ar_no": str(idx + 1),
+                    "ar_no": str(analytical_row_number(entry, idx)),
                     "itg": itg,
                     "name": display_name,
 

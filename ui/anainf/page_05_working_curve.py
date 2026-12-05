@@ -55,6 +55,7 @@ from ui.analysis.job_page_style import (
     style_table,
 )
 from ui.theme import COLORS
+from core.analysis.channel_identity import analytical_row_number, channel_keys
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.persistence.working_curve_repository import (
@@ -257,6 +258,7 @@ class WorkingCurvePage(QWidget):
         self._row_itgs = []
         self._row_ar = []
         self._row_internal = []
+        self._row_keys = []
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -579,6 +581,7 @@ class WorkingCurvePage(QWidget):
                 return []
 
             page3_rows = group.page_03_channel
+            unique_keys = {c["ar_no"]: c["key"] for c in channel_keys(page3_rows)}
             referenced_itgs = set()
 
             for entry in page3_rows:
@@ -614,8 +617,9 @@ class WorkingCurvePage(QWidget):
                 yn_default = "I" if is_internal_standard else "Y"
 
                 rows.append({
-                    "ar_no": str(idx + 1),
+                    "ar_no": str(analytical_row_number(entry, idx)),
                     "itg": itg,
+                    "key": unique_keys.get(analytical_row_number(entry, idx), display_key),
                     "internal": is_internal_standard,
                     "element": display_key,
                     "ele": ele or display_key,
@@ -650,6 +654,7 @@ class WorkingCurvePage(QWidget):
         self._row_itgs = [str(row.get("itg", "")) for row in rows]
         self._row_ar = [str(row.get("ar_no", i + 1)) for i, row in enumerate(rows)]
         self._row_internal = [bool(row.get("internal")) for row in rows]
+        self._row_keys = [str(row.get("key") or row.get("name") or "") for row in rows]
 
         for row_idx, row_data in enumerate(rows):
             self._set_text_cell(
@@ -842,24 +847,16 @@ class WorkingCurvePage(QWidget):
     def _show_activated_curve(self, element: str, values):
         """The activated curve is the one the analysis uses, so show it in the table.
 
-        Curves are filed by element NAME, so only a name that belongs to one
-        channel can take it; the two rows of a channel skip are typed by hand.
+        Curves are filed under the channel key (NAME, or NAME#AR when a channel skip
+        shares the NAME), so each row of a channel skip has its own curve.
         """
         if values is None:
             return
         rows = [
             row for row in range(self.table.rowCount())
-            if self._cell_text(row, self.COL_NAME).strip().upper() == element
+            if row < len(self._row_keys) and self._row_keys[row].strip().upper() == element
         ]
         if len(rows) != 1:
-            if len(rows) > 1:
-                self._show_msg(
-                    "Working Curve",
-                    f"{element} is on {len(rows)} channels (channel skip). Curve versions "
-                    "are filed by element name, so enter a, b, c and d for each of its "
-                    "rows here by hand.",
-                    QMessageBox.Icon.Warning,
-                )
             return
         row = rows[0]
         self._updating_table = True
@@ -894,7 +891,10 @@ class WorkingCurvePage(QWidget):
             if not ele and not name:
                 continue
 
-            element_key = name or ele
+            element_key = (
+                self._row_keys[row] if row < len(self._row_keys) and self._row_keys[row]
+                else (name or ele)
+            )
 
             yn = self._cell_text(row, self.COL_YN).upper()
 
@@ -937,17 +937,7 @@ class WorkingCurvePage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group:
-                counts = {}
                 for row in new_data.get("coefficients", []):
-                    key = str(row.get("name") or row.get("element") or "").strip().upper()
-                    counts[key] = counts.get(key, 0) + 1
-                for row in new_data.get("coefficients", []):
-                    key = str(row.get("name") or row.get("element") or "").strip().upper()
-                    if counts.get(key, 0) > 1:
-                        # The regression store is keyed by element name, so a name
-                        # shared by two channels (channel skip) cannot be synced
-                        # without one overwriting the other. Page 5 keeps both.
-                        continue
                     update_active_curve_coefficients(
                         session,
                         self.group_id,

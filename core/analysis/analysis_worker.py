@@ -26,6 +26,7 @@ from core.hardware.sequence_engine import SequenceEngine
 from core.hardware.attenuator_programmer import AttenuatorProgrammer
 from core.analysis.channel_identity import (
     channel_display_name,
+    channel_keys,
     channel_result_key,
     normalized_channel_rows,
 )
@@ -230,10 +231,8 @@ class AnalysisWorker(QThread):
                 return None
 
             active_coefficients = {}
-            for entry in group.page_03_channel or []:
-                element = str(entry.get("name") or entry.get("ele") or "").strip()
-                if not element:
-                    continue
+            for channel in channel_keys(group.page_03_channel or []):
+                element = channel["key"]
                 active = get_active_coefficients(session, self.group_id, element)
                 if active:
                     active_coefficients[element.upper()] = active["coefficients"]

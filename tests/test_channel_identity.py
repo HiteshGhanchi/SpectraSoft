@@ -57,5 +57,28 @@ class ChannelIdentityTests(unittest.TestCase):
         self.assertEqual([record["intensity"] for record in records], [0.1, 0.2])
 
 
+class ChannelKeyTests(unittest.TestCase):
+    def test_a_shared_name_gets_the_ar_number_added(self):
+        from core.analysis.channel_identity import channel_keys
+
+        keys = channel_keys([
+            {"ar_no": 1, "itg": "1", "ele": "FE", "name": "Fe"},
+            {"ar_no": 2, "itg": "5", "ele": "CR1", "name": "Cr"},
+            {"ar_no": 3, "itg": "6", "ele": "CR2", "name": "cr"},
+        ])
+
+        self.assertEqual([k["key"] for k in keys], ["Fe", "Cr#2", "cr#3"])
+
+    def test_keys_follow_the_saved_ar_numbers_even_with_gaps(self):
+        from core.analysis.channel_identity import channel_keys
+
+        keys = channel_keys([
+            {"ar_no": 1, "itg": "1", "ele": "FE", "name": "Fe"},
+            {"ar_no": 4, "itg": "5", "ele": "C", "name": "C"},
+        ])
+
+        self.assertEqual([k["ar_no"] for k in keys], [1, 4])
+
+
 if __name__ == "__main__":
     unittest.main()

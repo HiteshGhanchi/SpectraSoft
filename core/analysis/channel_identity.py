@@ -59,6 +59,27 @@ def channel_labels(rows: Iterable[dict] | None) -> list[dict]:
     return labels
 
 
+def channel_keys(rows: Iterable[dict] | None) -> list[dict]:
+    """[{"ar_no", "label", "key"}] with a key that is unique within the group.
+
+    The key is the label itself when that name belongs to one channel, otherwise
+    "<label>#<AR>" (a channel skip uses one NAME on two rows). Chemical contents,
+    measured intensities and working curves are filed under this key, so the two
+    rows of a channel skip never share one record.
+    """
+    channels = channel_labels(rows)
+    counts: dict[str, int] = {}
+    for channel in channels:
+        folded = channel["label"].strip().upper()
+        counts[folded] = counts.get(folded, 0) + 1
+    result = []
+    for channel in channels:
+        shared = counts[channel["label"].strip().upper()] > 1
+        key = f"{channel['label']}#{channel['ar_no']}" if shared else channel["label"]
+        result.append({**channel, "key": key})
+    return result
+
+
 def normalized_channel_rows(rows: Iterable[dict] | None) -> list[dict]:
     """Copy channel rows and add backward-compatible explicit AR numbers."""
     normalized = []

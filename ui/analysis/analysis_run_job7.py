@@ -31,7 +31,7 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from core.analysis.channel_identity import channel_labels
+from core.analysis.channel_identity import channel_keys, channel_labels
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
@@ -60,6 +60,7 @@ class Job7RunPage(QWidget):
         self.results = []
 
         self.channels = []         # [{"ar_no": n, "label": name}] in Page 3 order
+        self._keys = {}            # {AR number: unique element key}
         self._filed = False
 
         self.an_count = 0
@@ -384,6 +385,9 @@ class Job7RunPage(QWidget):
 
             if group and group.page_03_channel:
                 self.channels = channel_labels(group.page_03_channel)
+                self._keys = {
+                    c["ar_no"]: c["key"] for c in channel_keys(group.page_03_channel)
+                }
 
         finally:
             session.close()
@@ -673,8 +677,7 @@ class Job7RunPage(QWidget):
         """Save (or replace) the averaged corrected intensities of one standard.
 
         averages is {AR number: AVE}. The record keeps them by AR number
-        (channel_intensities), and by element name only for names that belong to
-        one channel, because the regression tables are keyed by name.
+        (channel_intensities) and by the unique element key the regression tables use.
         """
         session = get_session()
 
@@ -684,16 +687,12 @@ class Job7RunPage(QWidget):
             if not group:
                 return False
 
-            name_counts = {}
-            for channel in self.channels:
-                key = channel["label"].strip().upper()
-                name_counts[key] = name_counts.get(key, 0) + 1
-
             by_channel = {f"AR:{ar}": float(value) for ar, value in averages.items()}
-            by_name = {}
-            for channel in self.channels:
-                if name_counts[channel["label"].strip().upper()] == 1 and channel["ar_no"] in averages:
-                    by_name[channel["label"]] = float(averages[channel["ar_no"]])
+            # Chemical contents and curves are filed by a key that is unique in the
+            # group: the NAME, or NAME#AR when a channel skip shares the NAME.
+            by_name = {
+                self._keys.get(ar, f"AR{ar}"): float(value) for ar, value in averages.items()
+            }
 
             data = group.page_05_wc_measurements or {}
             if not isinstance(data, dict):

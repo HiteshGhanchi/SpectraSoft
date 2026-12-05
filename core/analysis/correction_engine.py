@@ -28,7 +28,7 @@ All data is read from the selected Analytical Group.
 from import_data.constants import PURITY_TOTAL_PERCENT
 from core.analysis.channel_identity import (
     channel_display_name,
-    channel_result_key,
+    channel_keys,
     normalized_channel_rows,
 )
 
@@ -102,25 +102,22 @@ class CorrectionEngine:
         )
         normalized = self.group_data.get("page_05_active_coefficients", {})
         normalized = normalized if isinstance(normalized, dict) else {}
-        name_counts = {}
-        for channel in self._channels():
-            label = self._key(channel_display_name(channel))
-            name_counts[label] = name_counts.get(label, 0) + 1
-        channels = {int(c["ar_no"]): c for c in self._channels()}
+        # The regression store files each channel under a key that is unique in the
+        # group (NAME, or NAME#AR when a channel skip shares the name).
+        keys = {
+            int(c["ar_no"]): c["key"]
+            for c in channel_keys(self.group_data.get("page_03_channel", []))
+        }
 
         contents = {}
         for key, i_dc in channel_i_dc.items():
             ar = self._ar_from_key(key)
             coeff = rows.get(ar, {})
-            channel = channels.get(ar)
-            if channel is not None:
-                label = self._key(channel_display_name(channel))
-                # The regression store is keyed by name, so it only speaks for
-                # a name that belongs to one channel.
-                if name_counts.get(label) == 1:
-                    for name, row in normalized.items():
-                        if self._key(name) == label and isinstance(row, dict):
-                            coeff = row
+            channel_key = keys.get(ar)
+            if channel_key is not None:
+                for name, row in normalized.items():
+                    if self._key(name) == self._key(channel_key) and isinstance(row, dict):
+                        coeff = row
             i_value = self._to_float(i_dc, 0.0)
             a = self._to_float(coeff.get("a", 0.0), 0.0)
             b = self._to_float(coeff.get("b", 0.0), 0.0)
