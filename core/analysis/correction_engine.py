@@ -26,6 +26,11 @@ All data is read from the selected Analytical Group.
 """
 
 from import_data.constants import PURITY_TOTAL_PERCENT
+from core.analysis.channel_identity import (
+    channel_display_name,
+    channel_result_key,
+    normalized_channel_rows,
+)
 
 
 class CorrectionEngine:
@@ -53,6 +58,165 @@ class CorrectionEngine:
         purity_corrected = self.apply_purity(master_corrected)
 
         return purity_corrected
+
+    # =========================================================================
+    # Channel (AR-keyed) pipeline
+    #
+    # Drift (Page 4) and the working curve (Page 5) belong to one analytical row,
+    # identified by its AR number (manual 5.5 notes 1 and 2). A channel skip makes
+    # two rows give ONE result for the element, so after the curve the pair is
+    # merged and the later stages (matrix, master curve, purity) work on one
+    # value per element NAME, which Page 3 keeps unique.
+    # =========================================================================
+
+    def apply_all_by_channel(self, channel_intensities: dict) -> dict:
+        """Full chain from AR-keyed intensities ({"AR:3": value}) to contents by NAME."""
+        drifted = self.apply_drift_by_channel(channel_intensities)
+        contents = self.apply_working_curve_by_channel(drifted)
+        by_element = self.merge_channel_skip(contents)
+        return self.apply_purity(self.apply_master(self.apply_matrix(by_element)))
+
+    def apply_drift_by_channel(self, channel_intensities: dict) -> dict:
+        """I_DC = k * (alpha * I + beta) for each AR-keyed intensity."""
+        rows = self._page_rows_by_channel(
+            self.group_data.get("page_04_drift", {}), "rows"
+        )
+        corrected = {}
+        for key, intensity in channel_intensities.items():
+            i_value = self._to_float(intensity, 0.0)
+            ar = self._ar_from_key(key)
+            row = rows.get(ar)
+            if not row:
+                corrected[key] = i_value
+                continue
+            alpha = self._to_float(row.get("alpha", ""), 1.0)
+            beta = self._to_float(row.get("beta", ""), 0.0)
+            k_coeff = self._to_float(row.get("k_coeff", ""), 1.0)
+            corrected[key] = k_coeff * ((alpha * i_value) + beta)
+        return corrected
+
+    def apply_working_curve_by_channel(self, channel_i_dc: dict) -> dict:
+        """C = a*I^3 + b*I^2 + c*I + d for each AR-keyed corrected intensity."""
+        rows = self._page_rows_by_channel(
+            self.group_data.get("page_05_wc", {}), "coefficients"
+        )
+        normalized = self.group_data.get("page_05_active_coefficients", {})
+        normalized = normalized if isinstance(normalized, dict) else {}
+        name_counts = {}
+        for channel in self._channels():
+            label = self._key(channel_display_name(channel))
+            name_counts[label] = name_counts.get(label, 0) + 1
+        channels = {int(c["ar_no"]): c for c in self._channels()}
+
+        contents = {}
+        for key, i_dc in channel_i_dc.items():
+            ar = self._ar_from_key(key)
+            coeff = rows.get(ar, {})
+            channel = channels.get(ar)
+            if channel is not None:
+                label = self._key(channel_display_name(channel))
+                # The regression store is keyed by name, so it only speaks for
+                # a name that belongs to one channel.
+                if name_counts.get(label) == 1:
+                    for name, row in normalized.items():
+                        if self._key(name) == label and isinstance(row, dict):
+                            coeff = row
+            i_value = self._to_float(i_dc, 0.0)
+            a = self._to_float(coeff.get("a", 0.0), 0.0)
+            b = self._to_float(coeff.get("b", 0.0), 0.0)
+            c = self._to_float(coeff.get("c", 1.0), 1.0)
+            d = self._to_float(coeff.get("d", 0.0), 0.0)
+            contents[key] = a * i_value ** 3 + b * i_value ** 2 + c * i_value + d
+        return contents
+
+    def merge_channel_skip(self, channel_contents: dict) -> dict:
+        """One content per element NAME; a channel-skip pair gives one value.
+
+        Manual 5.8: the low-content row carries "+" and is followed by the
+        high-content row with exactly the same name. POINT is the content where
+        the working curve is divided: the low-content curve is used up to POINT,
+        the high-content curve above it.
+        """
+        channels = self._channels()
+        coefficient_rows = self._page_rows_by_channel(
+            self.group_data.get("page_05_wc", {}), "coefficients"
+        )
+        by_ar = {self._ar_from_key(k): v for k, v in channel_contents.items()}
+        result = {}
+        skip_second = set()
+        for index, channel in enumerate(channels):
+            ar = int(channel["ar_no"])
+            if ar in skip_second or ar not in by_ar:
+                continue
+            label = channel_display_name(channel, index)
+            row = coefficient_rows.get(ar, {})
+            following = channels[index + 1] if index + 1 < len(channels) else None
+            is_pair = (
+                str(row.get("skip", "")).strip() == "+"
+                and following is not None
+                and int(following["ar_no"]) in by_ar
+                and self._key(channel_display_name(following)) == self._key(label)
+            )
+            if is_pair:
+                high_ar = int(following["ar_no"])
+                high_row = coefficient_rows.get(high_ar, {})
+                point = self._to_float(row.get("point", 0.0), 0.0) or self._to_float(
+                    high_row.get("point", 0.0), 0.0
+                )
+                low_value = by_ar[ar]
+                value = low_value if low_value <= point else by_ar[high_ar]
+                skip_second.add(high_ar)
+            else:
+                value = by_ar[ar]
+            result_key = label
+            if result_key in result:
+                result_key = f"{label}#{ar}"  # never overwrite another channel
+            result[result_key] = value
+        return result
+
+    def _channels(self) -> list:
+        rows = self.group_data.get("page_03_channel", [])
+        return normalized_channel_rows(rows if isinstance(rows, list) else [])
+
+    @staticmethod
+    def _ar_from_key(key) -> int:
+        text = str(key)
+        if text.upper().startswith("AR:"):
+            text = text[3:]
+        try:
+            return int(text)
+        except ValueError:
+            return 0
+
+    def _page_rows_by_channel(self, page: dict, list_key: str) -> dict:
+        """{AR number: page row}. Rows carry ar_no; a row saved for another ITG is
+        stale and ignored. Rows saved before AR numbers existed are matched by NAME,
+        in order."""
+        rows = page.get(list_key, []) if isinstance(page, dict) else []
+        rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        channels = self._channels()
+        by_ar, legacy = {}, {}
+        for row in rows:
+            ar = str(row.get("ar_no", "")).strip()
+            if ar:
+                by_ar[ar] = row
+            else:
+                label = row.get("name") or row.get("element") or row.get("ele")
+                legacy.setdefault(self._key(label), []).append(row)
+        matched = {}
+        for index, channel in enumerate(channels):
+            ar = int(channel["ar_no"])
+            row = by_ar.get(str(ar))
+            if row is not None:
+                saved_itg = str(row.get("itg", "")).strip()
+                if saved_itg and saved_itg != str(channel.get("itg", "")).strip():
+                    continue
+                matched[ar] = row
+                continue
+            candidates = legacy.get(self._key(channel_display_name(channel, index)))
+            if candidates:
+                matched[ar] = candidates.pop(0)
+        return matched
 
     # =========================================================================
     # Page 4: Drift Correction

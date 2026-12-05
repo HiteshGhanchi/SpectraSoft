@@ -189,3 +189,64 @@ class CorrectionEngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChannelPipelineTests(unittest.TestCase):
+    def group(self):
+        return {
+            "page_03_channel": [
+                {"ar_no": 1, "itg": "1", "ele": "FE", "name": "Fe"},
+                {"ar_no": 2, "itg": "5", "ele": "MN1", "name": "Mn"},
+                {"ar_no": 3, "itg": "6", "ele": "MN2", "name": "Mn"},
+                {"ar_no": 4, "itg": "7", "ele": "C", "name": "C"},
+            ],
+            "page_04_drift": {"rows": [
+                {"ar_no": "2", "itg": "5", "name": "Mn", "alpha": "2", "beta": "0", "k_coeff": "1"},
+                {"ar_no": "3", "itg": "6", "name": "Mn", "alpha": "3", "beta": "0", "k_coeff": "1"},
+            ]},
+            "page_05_wc": {"coefficients": [
+                {"ar_no": "2", "itg": "5", "name": "Mn", "a": 0, "b": 0, "c": 1, "d": 0,
+                 "skip": "+", "point": "10"},
+                {"ar_no": "3", "itg": "6", "name": "Mn", "a": 0, "b": 0, "c": 0.1, "d": 0,
+                 "skip": "", "point": "0"},
+                {"ar_no": "4", "itg": "7", "name": "C", "a": 0, "b": 0, "c": 2, "d": 1},
+            ]},
+        }
+
+    def test_two_channels_with_one_name_get_their_own_drift(self):
+        engine = CorrectionEngine(self.group())
+
+        drifted = engine.apply_drift_by_channel({"AR:2": 4, "AR:3": 4})
+
+        self.assertEqual(drifted, {"AR:2": 8.0, "AR:3": 12.0})
+
+    def test_channel_skip_uses_low_curve_up_to_the_point_and_high_curve_above(self):
+        engine = CorrectionEngine(self.group())
+
+        low = engine.apply_all_by_channel({"AR:1": 1, "AR:2": 2, "AR:3": 2, "AR:4": 3})
+        high = engine.apply_all_by_channel({"AR:1": 1, "AR:2": 8, "AR:3": 8, "AR:4": 3})
+
+        # AR 2: 2*2 = 4 content on the low curve (4 <= POINT 10) -> 4
+        self.assertAlmostEqual(low["Mn"], 4.0)
+        # AR 2: 16 content > POINT -> high curve of AR 3: 8*3*0.1 = 2.4
+        self.assertAlmostEqual(high["Mn"], 2.4)
+        self.assertAlmostEqual(low["C"], 7.0)
+        self.assertEqual(len([k for k in low if k == "Mn"]), 1)
+
+    def test_stale_page_row_for_another_itg_is_ignored(self):
+        group = self.group()
+        group["page_04_drift"]["rows"][0]["itg"] = "99"
+
+        drifted = CorrectionEngine(group).apply_drift_by_channel({"AR:2": 4})
+
+        self.assertEqual(drifted["AR:2"], 4.0)
+
+    def test_rows_saved_without_ar_are_matched_by_name_in_order(self):
+        group = self.group()
+        for row in group["page_04_drift"]["rows"]:
+            row.pop("ar_no")
+            row.pop("itg")
+
+        drifted = CorrectionEngine(group).apply_drift_by_channel({"AR:2": 1, "AR:3": 1})
+
+        self.assertEqual(drifted, {"AR:2": 2.0, "AR:3": 3.0})

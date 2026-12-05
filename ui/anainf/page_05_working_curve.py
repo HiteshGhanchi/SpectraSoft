@@ -137,6 +137,15 @@ def skip_rule_problems(rows: list) -> list:
                     f"AR-No. {item.get('ar_no', '?')}: set Y/N to Y for both the low and "
                     "the high content row of a channel skip."
                 )
+        try:
+            point = float(str(row.get("point", "") or 0))
+        except ValueError:
+            point = 0.0
+        if point <= 0:
+            problems.append(
+                f"AR-No. {ar}: enter the POINT, the content where the curve changes "
+                "from low to high content."
+            )
         if str(nxt.get("skip", "")).strip() == "+":
             problems.append(
                 f"AR-No. {nxt.get('ar_no', '?')}: only the low-content row carries '+'."
@@ -974,6 +983,7 @@ class WorkingCurvePage(QWidget):
                 "name": self._cell_text(r, self.COL_NAME),
                 "yn": self._cell_text(r, self.COL_YN),
                 "skip": self._cell_text(r, self.COL_SKIP),
+                "point": self._cell_text(r, self.COL_POINT),
             }
             for r in range(self.table.rowCount())
         ]

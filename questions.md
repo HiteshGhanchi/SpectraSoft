@@ -179,3 +179,28 @@ asks the question in plain words.
 1. Is Y the right default, or should rows start blank or N until the lab decides?
 2. When should the software apply 100% correction in an analysis? It is not applied
    anywhere yet.
+
+---
+
+## Q9. How exactly does a channel skip choose between the low and the high curve?
+
+**Where:** Page 5, SKIP and POINT (manual 5.8), and the content analysis.
+
+**What the manual says**
+- Channel skip is used when the working curve is split into a low-content and a
+  high-content curve. The low-content row has "+" in SKIP; the next row has the same
+  name and is the high-content curve.
+- POINT is "the content when dividing the working curve" (6 digits including the point).
+- The manual does not say which row holds POINT, or whether the comparison uses the
+  low-curve content or the high-curve content.
+
+**What the software does now**
+- It calculates the content on the low-content curve first. If that content is at or
+  below POINT it is the result; otherwise the high-content curve of the next row is used.
+- POINT is read from the "+" row (from the next row if the "+" row has none).
+- Page 5 asks for a POINT above 0 on every "+" row.
+
+**Questions**
+1. Is the low-content curve the one tested against POINT?
+2. Should POINT be entered on the "+" row, the high row, or both?
+3. Is a content exactly equal to POINT on the low or the high curve?

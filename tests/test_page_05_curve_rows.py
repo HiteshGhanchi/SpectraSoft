@@ -83,8 +83,8 @@ class MergeCurveRowsTests(unittest.TestCase):
 
 
 class SkipRuleTests(unittest.TestCase):
-    def row(self, ar, name, yn="Y", skip=""):
-        return {"ar_no": ar, "name": name, "yn": yn, "skip": skip}
+    def row(self, ar, name, yn="Y", skip="", point="0.8"):
+        return {"ar_no": ar, "name": name, "yn": yn, "skip": skip, "point": point}
 
     def test_valid_pair_has_no_problem(self):
         rows = [self.row(1, "CR", skip="+"), self.row(2, "cr")]
@@ -94,6 +94,10 @@ class SkipRuleTests(unittest.TestCase):
         rows = [self.row(1, "CR", skip="+"), self.row(2, "NI")]
         self.assertIn("same name", skip_rule_problems(rows)[0])
         self.assertIn("same name", skip_rule_problems([self.row(1, "CR", skip="+")])[0])
+
+    def test_plus_row_needs_a_point(self):
+        rows = [self.row(1, "CR", skip="+", point="0"), self.row(2, "CR")]
+        self.assertTrue(any("POINT" in p for p in skip_rule_problems(rows)))
 
     def test_both_rows_must_be_y(self):
         rows = [self.row(1, "CR", yn="N", skip="+"), self.row(2, "CR")]
