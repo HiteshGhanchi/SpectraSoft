@@ -19,6 +19,8 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from typing import Callable, Optional
 
 from core.hardware.factory import create_spectrometer_controller
+from core.hardware.high_voltage import run_blocked_reason
+from core.analysis.measurement_check import internal_standard_signal_problem
 from core.hardware.interfaces.spectrometer import SpectrometerController
 from core.hardware.sequence_engine import SequenceEngine
 from core.hardware.attenuator_programmer import AttenuatorProgrammer
@@ -110,6 +112,11 @@ class AnalysisWorker(QThread):
                 self.error.emit("Aborted by user.")
                 return
 
+            blocked = run_blocked_reason()
+            if blocked:
+                self.error.emit(blocked)
+                return
+
             # ── Step 2: Connect to hardware lazily ──────────────────────
             self.progress.emit("Connecting to hardware...", 10)
 
@@ -166,6 +173,13 @@ class AnalysisWorker(QThread):
             self.progress.emit("Processing intensities...", 85)
 
             raw_adc_by_channel = raw_adc_from_mcu
+
+            signal_problem = internal_standard_signal_problem(
+                channel_rows, raw_adc_by_channel
+            )
+            if signal_problem:
+                self.error.emit(signal_problem)
+                return
             intensities_by_channel = self._apply_ise_ratio(raw_adc_by_channel)
 
             overflows = self._check_raw_adc_overflows(

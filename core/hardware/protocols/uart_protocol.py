@@ -29,6 +29,7 @@ from import_data.constants import (
     SOURCE_CODE_MAX,
     SOURCE_CODE_MIN,
 )
+from import_data import constants
 from core.analysis.channel_identity import channel_result_key
 from core.hardware.interfaces.spectrometer import SpectrometerController
 from core.hardware.interfaces.transport import CommandTransport
@@ -61,6 +62,15 @@ class UARTSpectrometerController(SpectrometerController):
         if not self._send_command("O,A,C3"):
             return False
         return self._delay_ms(RESET_HOLD_SECONDS * 1000)
+
+    def set_high_voltage(self, on: bool) -> bool:
+        """Send the -HV on/off command line; False while it is not set yet."""
+        command = (
+            constants.HIGH_VOLTAGE_ON_COMMAND if on else constants.HIGH_VOLTAGE_OFF_COMMAND
+        )
+        if not command:
+            return False
+        return self._send_command(command)
 
     def pulse_stop_bit(self) -> bool:
         """STOP bit (0x10) HIGH for 1 s, then Port B back to 0x00."""

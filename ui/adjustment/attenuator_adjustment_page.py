@@ -28,6 +28,7 @@ from core.adjustment.service import (
     validate_adjustment_channel,
 )
 from core.hardware.factory import create_spectrometer_controller
+from core.hardware.high_voltage import run_blocked_reason
 from core.hardware.page1_timing import page1_ms
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup, MasterElement
@@ -294,6 +295,10 @@ class AttenuatorAdjustmentPage(QWidget):
             self._show_warning(message)
             return
         if self._thread is not None:
+            return
+        blocked = run_blocked_reason()
+        if blocked:
+            self._show_warning(blocked)
             return
 
         self._history = AdjustmentHistory()

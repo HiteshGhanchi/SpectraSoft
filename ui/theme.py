@@ -252,6 +252,18 @@ QMessageBox QLabel {{
     color: {COLORS['text']};
 }}
 
+QPushButton#hvButton {{
+    padding: 3px 14px;
+    min-height: 14px;
+    margin: 2px 8px;
+}}
+
+QPushButton#hvButton:checked {{
+    background-color: {COLORS['teal']};
+    color: white;
+    border-color: {COLORS['teal_dark']};
+}}
+
 QPushButton#dangerButton {{
     background-color: {COLORS['red_soft']};
     color: {COLORS['red']};

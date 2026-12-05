@@ -48,6 +48,10 @@ class SpectrometerController(Protocol):
         """Set an attenuator for one instrument channel."""
         ...
 
+    def set_high_voltage(self, on: bool) -> bool:
+        """Switch the detector high voltage (-HV) on or off."""
+        ...
+
     def close(self) -> None:
         """Release the controller connection."""
         ...

@@ -4,12 +4,13 @@ SpectraSoft — Main Window
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
-    QLabel, QStatusBar, QFrame, QMessageBox, QSizePolicy
+    QLabel, QFrame, QMessageBox, QSizePolicy
 )
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QKeySequence, QShortcut
 from core.persistence.database import DB_PATH, SessionLocal, engine
 from core.maintenance.service import MaintenanceService
+from ui.hv_control import HighVoltageButton
 from ui.theme import harmonize_widget_tree
 
 
@@ -27,8 +28,19 @@ class MainWindow(QMainWindow):
         self._active_right_widget = None
 
         self._build_menu()
+        self.hv_button = HighVoltageButton(self)
+        self.menuBar().setCornerWidget(self.hv_button, Qt.Corner.TopRightCorner)
         self._build_body()
-        self._build_status_bar()
+
+        # F11 switches between the maximised window and true full screen.
+        self._fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
+        self._fullscreen_shortcut.activated.connect(self.toggle_fullscreen)
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showMaximized()
+        else:
+            self.showFullScreen()
 
     # =========================================================================
     # Menu
@@ -244,20 +256,6 @@ class MainWindow(QMainWindow):
         v.addWidget(hint)
 
         self.set_right_widget(w)
-
-    # =========================================================================
-    # Status Bar
-    # =========================================================================
-
-    def _build_status_bar(self):
-        sb = QStatusBar()
-        sb.setObjectName("statusBar")
-        self.setStatusBar(sb)
-
-        # No automatic hardware connection here.
-        self.conn_status_label = QLabel("⚪ Not Connected")
-        self.conn_status_label.setObjectName("connectionStatusLabel")
-        sb.addWidget(self.conn_status_label)
 
     # =========================================================================
     # Menu Actions

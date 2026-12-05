@@ -50,6 +50,17 @@ ATT_ADJUSTMENT_TARGET_MIN = 0.5
 ATT_ADJUSTMENT_TARGET_MAX = 0.6
 
 # ---------------------------------------------------------------------------
+# -HV (detector high voltage) on/off
+# ---------------------------------------------------------------------------
+# Full ATmega command lines, for example "O,B,xx". They are not known yet and
+# will come with the MCU code. While they are None the -HV button is disabled
+# and runs are not blocked (see core/hardware/high_voltage.py).
+HIGH_VOLTAGE_ON_COMMAND = None
+HIGH_VOLTAGE_OFF_COMMAND = None
+# Manual 8.4 note 2: internal standard AR-No. 1 at 0.02 or less = measurement error.
+INTERNAL_STANDARD_MIN_SIGNAL = 0.02
+
+# ---------------------------------------------------------------------------
 # ATmega/CH340 connection settings
 # ---------------------------------------------------------------------------
 UART_BAUD_RATE = 9600
