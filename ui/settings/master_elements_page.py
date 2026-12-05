@@ -7,22 +7,19 @@ ITG No. is read-only and serves as the primary key.
 
 Columns:
 - ITG No.: Master-element/integrator-line number (fixed, read-only)
-- Ele. Name: Element symbol/name (editable, may be empty)
+- Element Name: Element symbol/name (editable, may be empty)
 - Wavelength: Wavelength in nm (editable)
 
 Rules:
 - The configured number of rows is fixed; ITG No. cannot be changed
-- Ele. Name may be empty for unused channels
-- The same Ele. Name may appear on multiple ITG channels
-  because one element can have multiple analytical lines
-  for different concentration ranges.
+- Element Name may be empty for unused channels
+- Element Names must be unique (manual 5.18: "Do not enter the same name").
+  Compared ignoring case and surrounding spaces, because later pages match
+  element keys case-insensitively.
 
-Example:
-- ITG 2  -> C at 193.0 nm
-- ITG 37 -> C at 165.8 nm
-
-This is valid because both are different ITG lines that can be assigned to
-different AR/channel slots on Page 3.
+Two lines of one element get two names, e.g. MN1 (293.3 nm) and MN2
+(290.0 nm). Reporting both lines under one name ("channel skip") is done on
+Page 3's NAME column, which does allow repeats (manual 5.6).
 """
 
 import json
@@ -38,6 +35,30 @@ from PyQt6.QtGui import QColor
 from import_data.constants import ELEMENT_CHANNEL_COUNT
 from core.persistence.database import get_session
 from core.persistence.models import MasterElement
+
+
+def find_duplicate_element_names(rows) -> dict[str, list[int]]:
+    """Return {name: [itg, ...]} for every non-blank name used on 2+ ITGs.
+
+    Names are compared ignoring case and surrounding spaces. The returned key
+    is the name as first written.
+    """
+    first_spelling: dict[str, str] = {}
+    itgs_by_key: dict[str, list[int]] = {}
+
+    for row in rows:
+        name = str(row.get("ele_name") or "").strip()
+        if not name:
+            continue
+        key = name.upper()
+        first_spelling.setdefault(key, name)
+        itgs_by_key.setdefault(key, []).append(row.get("itg_no"))
+
+    return {
+        first_spelling[key]: itgs
+        for key, itgs in itgs_by_key.items()
+        if len(itgs) > 1
+    }
 
 
 class MasterElementsPage(QWidget):
@@ -111,7 +132,7 @@ class MasterElementsPage(QWidget):
 
         self.table = QTableWidget(ELEMENT_CHANNEL_COUNT, 3)
         self.table.setHorizontalHeaderLabels(
-            ["ITG No.", "Ele. Name", "Wavelength"]
+            ["ITG No.", "Element Name", "Wavelength"]
         )
 
         self.table.setStyleSheet(
@@ -193,7 +214,7 @@ class MasterElementsPage(QWidget):
             itg_item.setForeground(QColor("black"))
             self.table.setItem(row, 0, itg_item)
 
-            # Ele. Name column: editable
+            # Element Name column: editable
             name_item = QTableWidgetItem("")
             name_item.setTextAlignment(
                 Qt.AlignmentFlag.AlignLeft |
@@ -303,9 +324,8 @@ class MasterElementsPage(QWidget):
         """
         Validate master element rows.
 
-        Empty element names are allowed.
-        Duplicate element names are allowed.
-        Only fixed ITG range and duplicate ITG safety are checked.
+        Empty element names are allowed. ITG numbers must be in range and
+        unique, and non-blank element names must be unique.
         """
         seen_itg = set()
 
@@ -337,6 +357,22 @@ class MasterElementsPage(QWidget):
                 return False
 
             seen_itg.add(itg)
+
+        duplicates = find_duplicate_element_names(rows)
+        if duplicates:
+            lines = "\n".join(
+                f"  {name}: ITG {', '.join(str(i) for i in itgs)}"
+                for name, itgs in duplicates.items()
+            )
+            QMessageBox.warning(
+                self,
+                "Duplicate Element Name",
+                "Each element name can be used on only one ITG "
+                "(manual 5.18).\n\n"
+                f"{lines}\n\n"
+                "Rename all but one of them, then save again. Nothing was saved.",
+            )
+            return False
 
         return True
 
@@ -467,8 +503,8 @@ class MasterElementsPage(QWidget):
                 name = str(name).strip()
                 wavelength = str(wavelength).strip()
 
-                # Empty names are allowed.
-                # Duplicate names are allowed.
+                # Empty names are allowed. Duplicate names are loaded into
+                # the table so they can be fixed; Save refuses them.
                 itg_map[itg] = (name, wavelength)
 
             # Clear all editable cells first

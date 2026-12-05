@@ -10,19 +10,19 @@
     },
     {
       "entry_no": 2,
-      "name": "High Power Spark"
+      "name": ""
     },
     {
       "entry_no": 3,
-      "name": "Combined Spark"
+      "name": ""
     },
     {
       "entry_no": 4,
-      "name": "Oscillation Spark"
+      "name": ""
     },
     {
       "entry_no": 5,
-      "name": "Cleaning Spark"
+      "name": ""
     },
     {
       "entry_no": 6,
@@ -34,7 +34,7 @@
     },
     {
       "entry_no": 8,
-      "name": ""
+      "name": "Combined Spark"
     },
     {
       "entry_no": 9,
@@ -42,7 +42,7 @@
     },
     {
       "entry_no": 10,
-      "name": ""
+      "name": "High Power Spark"
     },
     {
       "entry_no": 11,
@@ -50,7 +50,7 @@
     },
     {
       "entry_no": 12,
-      "name": ""
+      "name": "Cleaning Spark"
     },
     {
       "entry_no": 13,
@@ -62,7 +62,7 @@
     },
     {
       "entry_no": 15,
-      "name": ""
+      "name": "Oscillation Spark"
     }
   ]
 }

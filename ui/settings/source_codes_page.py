@@ -1,6 +1,12 @@
 """
 SpectraSoft — Source Codes Settings Page
 Fixed hexadecimal source-code rows (0-F). Name column editable.
+
+The row's hex code is the value sent to the source unit on Port B bits 0-3.
+Names follow the manual's Source Code Table (11.6, figure 11.13): 0 Fatigue
+Lamp, 8 Combined, 9 Normal, A High Power, C Cleaning, F Oscillation. The
+manual says these are set at the factory and must not be changed, so the page
+shows a warning and asks before saving or importing.
 """
 
 import json
@@ -19,6 +25,13 @@ from import_data.constants import (
 )
 from core.persistence.database import get_session
 from core.persistence.models import SourceCode
+
+FACTORY_WARNING = (
+    "Do not change these codes. They are set at the factory for the "
+    "installed emission unit (manual 11.6). Each row's hex code is sent to "
+    "the source unit, so a name on the wrong row fires the wrong spark."
+)
+
 
 class SourceCodesPage(QWidget):
 
@@ -73,6 +86,21 @@ class SourceCodesPage(QWidget):
         ml = QVBoxLayout(inner)
         ml.setContentsMargins(20, 16, 20, 12)
         ml.setSpacing(8)
+
+        # ── Factory warning ─────────────────────────────────────────────
+        self.warning_label = QLabel(FACTORY_WARNING)
+        self.warning_label.setObjectName("factoryWarning")
+        self.warning_label.setWordWrap(True)
+        self.warning_label.setStyleSheet(
+            "QLabel{"
+            "background:#fff4ce;"
+            "color:#5c3c00;"
+            "border:1px solid #d29200;"
+            "padding:6px 10px;"
+            "font:bold 9pt Arial;"
+            "}"
+        )
+        ml.addWidget(self.warning_label)
 
         # ── Excel-Style Table ───────────────────────────────────────────
         # Height is based on the configured source-code row count.
@@ -236,7 +264,20 @@ class SourceCodesPage(QWidget):
 
     # Actions
 
+    def _confirm_factory_change(self, action: str) -> bool:
+        """Ask before overwriting factory-set source codes."""
+        answer = QMessageBox.question(
+            self,
+            "Change Source Codes?",
+            f"{FACTORY_WARNING}\n\n{action} anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def _on_save(self):
+        if not self._confirm_factory_change("Save"):
+            return
         rows = self._collect()
         session = get_session()
         try:
@@ -314,6 +355,9 @@ class SourceCodesPage(QWidget):
 
             if seen != set(range(SOURCE_CODE_MIN, SOURCE_CODE_MAX + 1)):
                 QMessageBox.warning(self, "Import Failed", "All source-code entries 0x0-0xF are required.")
+                return
+
+            if not self._confirm_factory_change("Import and save"):
                 return
 
             session = get_session()

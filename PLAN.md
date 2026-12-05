@@ -30,7 +30,9 @@ reached. Update the **Status** table and tick checkboxes as work is done.
 - **Owner preferences:** real hardware only (no simulation); every run and
   configuration state saved; add tests for untested code; skip nitpicks such
   as field length limits.
-- **Next step:** Chapter 0, Task 1.
+- **Next step:** walk the app one page at a time with the owner (understand
+  the page, answer questions, then work on it) before Chapter 0, Task 1.
+  Check each page against "Operating modes requested by sir" below.
 
 We review, fix and test SpectraSoft in the order an operator meets it, the way
 you would build a website: first the house (database, saving, hardware rules),
@@ -132,6 +134,37 @@ Found by reading code:
   32–38, not inverted) must be confirmed as what is flashed. → Chapter 4.
 - Manual items with no screen yet: -HV on/off and manual scanning (Ch 6,
   11.2). → Chapter 4.
+
+## Operating modes requested by sir (2026-12-05)
+
+Sir describes the software as eight operating modes. This is the target
+structure; each chapter checks its screens against the matching mode. Notes
+were handwritten; words marked **(?)** are our reading and must be confirmed
+with sir.
+
+| Mode | What sir wants | What exists today | Gap | Chapter |
+|---|---|---|---|---|
+| 1 Analysis (as per defined method) | ① Initialise ports ✓ ② Select and load method ③ After loading: -HV ON / OFF ④ Set sensitivity from the method's attenuator page ⑤ Load sequence type and times, run analysis. INT 1 internal-standard check confirms source sequence status **(?)** | Jobs X / Y; method = analytical group; ATT and sequence are sent on every burn | No -HV control; no internal-standard check (manual 8.4 note 2: AR-1 ≤ 0.02 → "Measurement Error"); ports open only on Start | 8 (HV: 4) |
+| 2 Recalibration | ① Select and load method ② Set attenuators ③ Load job no., run | Jobs 2 and 3 | Matches; check flow against 9.4 / 9.5 | 5, 8 |
+| 3 INT for target (day zero) | Initial target intensities for the H, L, K samples | Job 8 + Page 4 | Matches; filing not saved (Ch 0, Task 2) | 5 |
+| 4 INT 2 for working curve = multi-variable regression | ① Add standard samples and enter chemical values **first** ② Measure each standard; store intensity counts **with the ATT values used** ③ Regression. Sample IDs must come from the standard list | Chemical Standards → Job 7 → Regression | Job 7 does not store ATT values; it does not force sample IDs from the standard list **(check)**; sir's note says INT 1 for the measurement while the mode is "INT 2" — Job 7 stores drift-corrected (INT 2) **(ask which)** | 6 |
+| 5 Lamp test | Lamp test program (manual 11.3: checks photomultiplier, -HV, ITG) | Journal entry only | No hardware program | 10 |
+| 6 Manual scanning | Continuous reading of one channel's signal at a selected ATT value (manual 11.2: set scanning dial to the spectral peak) | Nothing | New screen; needs a firmware/protocol command for repeated single-channel reads | 4 |
+| 7 Attenuator setting | ① Load method from list ② Run like manual scanning, plus the ability to change the ATT value | ATT Adjustment, but it fires a full burn sequence per reading | Rework onto the manual-scanning loop | 4 |
+| 8 Maintenance | ① Instrument status: read signals 46 / 47 / 48 every 2 s; show each as a bar 0–100 % (0–10 V) plus the digital value ② Vacuum: 0.2–0.5 V maximum **(?)** ③ Temperature ④ Mains voltage: 2 V = 230 V. Also -HV ON / OFF | Journal only. `Major_code2/task2_env_read.py` reads ITG 46 (vacuum), 47 (temperature), 48 (mains) | New live status screen using the env-read sequence; scaling and alarm limits to confirm | 10 |
+
+Open questions for sir:
+1. Mode 1: what exactly is the "INT 1 internal check for source sequence
+   operation status"? Is it the manual's AR-1 ≤ 0.02 check?
+2. Mode 1 ③: which hardware line switches -HV, and is "1 = ON, 2 = OFF" a key
+   assignment or something else?
+3. Mode 4: should standards be measured as INT 1 (raw) or INT 2
+   (drift-corrected)? Why store ATT values with the counts — to reject points
+   taken at a different ATT, or to rescale them?
+4. Mode 6: which command reads one channel continuously, and how fast?
+5. Mode 8: the vacuum limit (0.2–0.5 V), temperature scaling, and what the app
+   should do when a value is out of range.
+6. Should the menu be reorganised into these eight modes (Chapter 1)?
 
 ---
 
