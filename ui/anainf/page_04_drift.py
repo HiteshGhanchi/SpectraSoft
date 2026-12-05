@@ -534,9 +534,27 @@ class DriftCorrectionPage(QWidget):
                 self._normalize_float_text(row_data.get("k_coeff", ""), "1.0000", 4)
             )
 
+        self._lock_internal_standard_rows(rows)
         self.table.resizeRowsToContents()
 
         self._updating_table = False
+
+    def _lock_internal_standard_rows(self, rows: list):
+        """Manual 5.7 note: an internal-standard row is fixed (*, 0, 1, 0, 1).
+
+        Its sample names, targets and coefficients cannot be edited.
+        """
+        from PyQt6.QtGui import QColor
+
+        for row_idx, row_data in enumerate(rows):
+            if str(row_data.get("h_sample", "")).strip() != "*":
+                continue
+            for col in range(self.COL_H, self.table.columnCount()):
+                item = self.table.item(row_idx, col)
+                if item is not None:
+                    item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
+                    item.setBackground(QColor("#eef3f8"))
+                    item.setForeground(QColor("#64748b"))
 
     def _set_cell(self, row: int, col: int, text: str):
         item = QTableWidgetItem(text)

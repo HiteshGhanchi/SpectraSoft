@@ -1,6 +1,6 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -141,3 +141,27 @@ class NumberCheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InternalStandardRowLockTests(unittest.TestCase):
+    def test_internal_standard_row_cells_are_read_only(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QApplication
+        from unittest.mock import Mock, patch
+        from ui.anainf.page_04_drift import DriftCorrectionPage
+
+        QApplication.instance() or QApplication([])
+        with patch.object(DriftCorrectionPage, "_load", lambda self: None), \
+                patch.object(DriftCorrectionPage, "_rows_from_page3", lambda self: []):
+            page = DriftCorrectionPage(Mock(), 1, "G")
+        base = {"h_target": "", "l_target": "", "k_target": "", "alpha": "", "beta": "", "k_coeff": ""}
+        page._populate_table([
+            {**base, "ar_no": "1", "name": "FE", "h_sample": "*", "l_sample": "*", "k_sample": "*"},
+            {**base, "ar_no": "2", "name": "MN", "h_sample": "", "l_sample": "", "k_sample": ""},
+        ])
+        editable = Qt.ItemFlag.ItemIsEditable
+        self.assertFalse(page.table.item(0, page.COL_H).flags() & editable)
+        self.assertFalse(page.table.item(0, page.COL_ALPHA).flags() & editable)
+        self.assertTrue(page.table.item(1, page.COL_H).flags() & editable)
