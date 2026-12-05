@@ -11,3 +11,6 @@
 core/__pycache__/__init__.cpython-313.pyc
 
 desktop.ini
+
+/build/
+/dist/

@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ class BackupServiceTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         self.database = self.root / "live.db"
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             connection.execute("CREATE TABLE credentials (id INTEGER PRIMARY KEY, secret TEXT)")
             connection.execute("INSERT INTO credentials (secret) VALUES ('keep-me')")
             connection.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, value REAL)")
@@ -34,7 +35,7 @@ class BackupServiceTests(unittest.TestCase):
 
         self.assertTrue(result.valid)
         self.assertEqual(result.table_count, 2)
-        with sqlite3.connect(backup) as connection:
+        with closing(sqlite3.connect(backup)) as connection:
             self.assertEqual(
                 connection.execute("SELECT secret FROM credentials").fetchone()[0],
                 "keep-me",
@@ -54,7 +55,7 @@ class BackupServiceTests(unittest.TestCase):
     def test_restore_dry_run_verifies_without_mutating_database(self):
         source = self.root / "source.db"
         self.service.create_backup(source)
-        with sqlite3.connect(source) as connection:
+        with closing(sqlite3.connect(source)) as connection:
             connection.execute("UPDATE credentials SET secret = 'restored'")
             connection.commit()
 
@@ -62,13 +63,13 @@ class BackupServiceTests(unittest.TestCase):
 
         self.assertTrue(result.dry_run)
         self.assertFalse(result.restored)
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             self.assertEqual(connection.execute("SELECT secret FROM credentials").fetchone()[0], "keep-me")
 
     def test_restore_requires_confirmation_and_preserves_pre_restore_backup(self):
         source = self.root / "source.db"
         self.service.create_backup(source)
-        with sqlite3.connect(source) as connection:
+        with closing(sqlite3.connect(source)) as connection:
             connection.execute("UPDATE credentials SET secret = 'restored'")
             connection.commit()
 
@@ -82,9 +83,9 @@ class BackupServiceTests(unittest.TestCase):
         self.assertTrue(disposed)
         self.assertIsNotNone(result.pre_restore_backup)
         self.assertTrue(Path(result.pre_restore_backup).exists())
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             self.assertEqual(connection.execute("SELECT secret FROM credentials").fetchone()[0], "restored")
-        with sqlite3.connect(result.pre_restore_backup) as connection:
+        with closing(sqlite3.connect(result.pre_restore_backup)) as connection:
             self.assertEqual(connection.execute("SELECT secret FROM credentials").fetchone()[0], "keep-me")
 
     def test_restore_rejects_same_source_and_running_database_path(self):
@@ -93,7 +94,7 @@ class BackupServiceTests(unittest.TestCase):
 
     def test_restore_rejects_unrelated_schema_even_when_sqlite_is_valid(self):
         source = self.root / "unrelated.db"
-        with sqlite3.connect(source) as connection:
+        with closing(sqlite3.connect(source)) as connection:
             connection.execute("CREATE TABLE unrelated (value TEXT)")
         with self.assertRaises(InvalidBackupError):
             self.service.restore(source, dry_run=True)

@@ -311,3 +311,23 @@ The repository contains UI pages for much of the analytical workflow, while
 report and maintenance navigation is still being expanded. The next additions
 should preserve the package boundaries above rather than adding new large
 modules to the repository root.
+
+
+## Windows app (.exe)
+
+Build a single `SpectraSoft.exe` that runs on any Windows laptop without Python:
+
+```powershell
+.uild_exe.bat
+```
+
+The result is `dist\SpectraSoft.exe`. Copy that one file anywhere and double-click it.
+Its data (`data.db`) is created next to the exe; if that folder is not writable it
+uses `%LOCALAPPDATA%\SpectraSoft`. The logo is drawn by `tools/make_logo.py`.
+
+## Moving data to another laptop
+
+Open **Backup > Backup and Transfer Data**. *Save all data to a file* writes one
+`.ssdata` file with everything. On the other laptop, *Load data from a file*
+replaces that laptop's data with it (the old data is kept first in a `backups`
+folder next to `data.db`).

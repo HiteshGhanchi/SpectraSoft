@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 import zipfile
@@ -19,7 +20,7 @@ class PortablePackageServiceTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         self.database = self.root / "live.db"
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             connection.execute("CREATE TABLE configuration (id INTEGER PRIMARY KEY, value TEXT)")
             connection.execute("INSERT INTO configuration (value) VALUES ('instrument')")
             connection.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, value REAL)")
@@ -44,7 +45,7 @@ class PortablePackageServiceTests(unittest.TestCase):
             self.assertEqual(manifest["tables"], ["configuration", "results"])
             extracted = self.root / "exported.db"
             extracted.write_bytes(archive.read("database.db"))
-            with sqlite3.connect(extracted) as connection:
+            with closing(sqlite3.connect(extracted)) as connection:
                 self.assertEqual(connection.execute("SELECT value FROM configuration").fetchone()[0], "instrument")
                 self.assertEqual(connection.execute("SELECT value FROM results").fetchone()[0], 1.25)
 
@@ -56,13 +57,13 @@ class PortablePackageServiceTests(unittest.TestCase):
 
         validation = cast(PortablePackageValidation, result)
         self.assertEqual(validation.database.table_count, 2)
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             self.assertEqual(connection.execute("SELECT value FROM configuration").fetchone()[0], "instrument")
 
     def test_import_replaces_all_data_and_preserves_pre_import_backup(self):
         package = self.root / "portable.zip"
         self.service.export_package(package)
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             connection.execute("UPDATE configuration SET value = 'changed'")
             connection.execute("INSERT INTO results (value) VALUES (9.0)")
             connection.commit()
@@ -77,10 +78,10 @@ class PortablePackageServiceTests(unittest.TestCase):
         imported = cast(PortableImportResult, result)
         self.assertTrue(imported.restore.restored)
         self.assertTrue(pre_import.exists())
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             self.assertEqual(connection.execute("SELECT value FROM configuration").fetchone()[0], "instrument")
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM results").fetchone()[0], 1)
-        with sqlite3.connect(pre_import) as connection:
+        with closing(sqlite3.connect(pre_import)) as connection:
             self.assertEqual(connection.execute("SELECT value FROM configuration").fetchone()[0], "changed")
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM results").fetchone()[0], 2)
 

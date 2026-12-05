@@ -135,6 +135,12 @@ class MainWindow(QMainWindow):
         self.action_maintenance.triggered.connect(self._open_maintenance)
         maintenance_m.addAction(self.action_maintenance)
 
+        backup_m = mb.addMenu("Backup")
+        self.action_backup = QAction("Backup and Transfer Data", self)
+        self.action_backup.setCheckable(True)
+        self.action_backup.triggered.connect(self._open_backup_transfer)
+        backup_m.addAction(self.action_backup)
+
         result_m = mb.addMenu("Result Settings")
         self.action_result_settings = QAction("Product / R Control / Optional", self)
         self.action_result_settings.setCheckable(True)
@@ -237,6 +243,23 @@ class MainWindow(QMainWindow):
         w.setStyleSheet("background:#d4d0c8;")
         v = QVBoxLayout(w)
         v.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        from PyQt6.QtGui import QPixmap
+        from core.resources import resource_path
+
+        logo = QLabel()
+        pixmap = QPixmap(str(resource_path("assets/logo.png")))
+        if not pixmap.isNull():
+            logo.setPixmap(
+                pixmap.scaled(
+                    128, 128,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo.setStyleSheet("background:transparent;")
+        v.addWidget(logo)
 
         hint = QLabel(
             "Select an Analytical Group from the left panel.\n\n"
@@ -453,6 +476,22 @@ class MainWindow(QMainWindow):
                 service,
                 database_path=DB_PATH,
                 dispose_callback=dispose_database,
+            )
+        )
+
+    def _open_backup_transfer(self):
+        from ui.settings.backup_page import BackupTransferPage
+
+        def dispose_database():
+            engine.dispose()
+
+        self._set_active_menu(self.action_backup)
+        self.set_right_widget(
+            BackupTransferPage(
+                self,
+                DB_PATH,
+                dispose_callback=dispose_database,
+                after_import=self._group_panel._load,
             )
         )
 

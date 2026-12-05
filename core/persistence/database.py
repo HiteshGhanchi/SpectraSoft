@@ -8,26 +8,37 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 
+def _is_writable_folder(folder: str) -> bool:
+    try:
+        probe = os.path.join(folder, ".spectrasoft-write-test")
+        with open(probe, "w", encoding="utf-8") as handle:
+            handle.write("ok")
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
 def get_db_path() -> str:
     """
     Returns the path to data.db.
 
-    - When running as a packaged .exe, puts it next to the .exe
-    - When running as a script during development, puts it in the project root
+    - Packaged .exe: next to the .exe, so the whole folder can be copied to
+      another laptop. If that folder cannot be written to (for example Program
+      Files), it falls back to %LOCALAPPDATA%\SpectraSoft.
+    - Script during development: in the project root.
     """
     if getattr(sys, "frozen", False):
-        # Running as compiled .exe
         base_dir = os.path.dirname(sys.executable)
-        # print(f"[DB DEBUG] Running as packaged executable.", flush=True)
+        if not _is_writable_folder(base_dir):
+            base_dir = os.path.join(
+                os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SpectraSoft"
+            )
+            os.makedirs(base_dir, exist_ok=True)
     else:
-        # Running as a script during development
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        # print(f"[DB DEBUG] Running in development mode.", flush=True)
 
-    db_path = os.path.join(base_dir, "data.db")
-    # print(f"[DB DEBUG] Database path resolved to: {db_path}", flush=True)
-
-    return db_path
+    return os.path.join(base_dir, "data.db")
 
 
 DB_PATH = get_db_path()
