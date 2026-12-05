@@ -9,7 +9,8 @@ and what we need to know.
 ## Q1. How is the ADC value (0-4095) turned into the on-screen intensity (0-1)?
 
 **Page:** Attenuator Adjustment (manual section 6, "Adjustment of Attenuator Sensitivity").
-The same conversion is used in the analysis run.
+The analysis run (Jobs 2, 3, 5-8 and the drift targets on Page 4) uses a different
+representation, see "What the software does now".
 
 **What the manual says**
 - Section 6, step 6: "The screen displays an intensity for the current ATT value."
@@ -23,9 +24,14 @@ The same conversion is used in the analysis run.
 - The MCU command `I` returns `D,<value>`, a 12-bit number from 0 to 4095.
 - The software divides it by 4095: `intensity = value / 4095`.
   Example: 1124 / 4095 = 0.2745.
-- This is in `core/adjustment/service.py` (`measure_once`) and
-  `core/analysis/analysis_worker.py`, with `ADC_MAX_VALUE = 4095` in
-  `import_data/constants.py`.
+- This is in `core/adjustment/service.py` (`measure_once`), with
+  `ADC_MAX_VALUE = 4095` in `import_data/constants.py`.
+- The **analysis run does not divide**: `core/analysis/analysis_worker.py`
+  (`_apply_ise_ratio`) returns the raw ADC count (0-4095) for a channel with no
+  internal standard, and `element ADC / internal-standard ADC * 100` for a channel
+  with one. Only the internal-standard check (0.02) in
+  `core/analysis/measurement_check.py` divides by 4095.
+- So the Page 4 targets filed by Job 8 are raw counts or ratios x 100, not 0-1 values.
 - The limits become: 0.5 = about 2048, 0.6 = about 2457, 0.8 = about 3276 (overflow).
 
 **What we do not know**
@@ -34,6 +40,8 @@ The same conversion is used in the analysis run.
 2. Is the on-screen intensity just the raw reading divided by full scale, or is
    something else applied (for example the integration time or a gain)?
 3. Is overflow (0.8) really at 80% of the ADC range for this hardware?
+4. Should analysis values, and the Page 4 targets and coefficients, use the same 0-1
+   scale as the ATT page, or raw counts / ratios x 100 as they do now?
 
 **Why it matters**
 ATT is a setting from 0 to 63 that the operator changes, and the intensity from 0
