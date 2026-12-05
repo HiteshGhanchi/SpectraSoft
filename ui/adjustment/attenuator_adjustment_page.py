@@ -19,23 +19,37 @@ from PyQt6.QtWidgets import (
 )
 
 from core.adjustment.service import (
+    ADJUSTMENT_GUIDE,
     AdjustmentHistory,
     AttenuatorAdjustmentRunner,
-    get_adjustment_preset,
+    is_in_target,
     save_group_att,
     validate_att_value,
     validate_adjustment_channel,
 )
 from core.hardware.factory import create_spectrometer_controller
-from core.persistence.configuration import get_or_create_instrument_configuration
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup, MasterElement
 from ui.adjustment.adjustment_graph import AdjustmentGraphWidget
+from import_data.constants import ATT_ADJUSTMENT_TARGET_MAX, ATT_ADJUSTMENT_TARGET_MIN
 from ui.anainf.page_02_attenuator import ordered_selected_elements
 
 
-def load_adjustment_context(session, group_id: int, emission_unit_type: str) -> dict:
-    """Load selected group channels and the system-level adjustment preset."""
+def adjustment_guidance_text() -> str:
+    """Manual section 6 reference table, as one line of operator guidance."""
+    rows = "; ".join(
+        f"{unit}: scale {scale}, graduation {graduation}, integration {integ}"
+        for unit, scale, graduation, integ in ADJUSTMENT_GUIDE
+    )
+    return (
+        f"Target intensity {ATT_ADJUSTMENT_TARGET_MIN:.1f}-{ATT_ADJUSTMENT_TARGET_MAX:.1f} "
+        f"(0.8 or more overflows). Manual reference: {rows}. "
+        "Integration time comes from this group's Page 1."
+    )
+
+
+def load_adjustment_context(session, group_id: int) -> dict:
+    """Load the group's selected channels and its Page 1 condition."""
     group = session.get(AnalyticalGroup, group_id)
     if group is None:
         raise ValueError(f"Analytical Group {group_id} does not exist")
@@ -82,7 +96,6 @@ def load_adjustment_context(session, group_id: int, emission_unit_type: str) -> 
         "group": group,
         "condition": group.page_01_source or {},
         "channels": channels,
-        "preset": get_adjustment_preset(emission_unit_type),
     }
 
 
@@ -93,11 +106,10 @@ class AdjustmentWorker(QObject):
     att_applied = pyqtSignal(int)
     finished = pyqtSignal()
 
-    def __init__(self, condition, channel, preset, att_value):
+    def __init__(self, condition, channel, att_value):
         super().__init__()
         self.condition = condition
         self.channel = channel
-        self.preset = preset
         self._att_value = att_value
         self._att_lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -135,7 +147,7 @@ class AdjustmentWorker(QObject):
                 with self._att_lock:
                     att_value = self._att_value
                 reading = runner.measure_once(
-                    self.condition, self.channel, self.preset, att_value
+                    self.condition, self.channel, att_value
                 )
                 self.reading_ready.emit(reading)
                 self._stop_event.wait(0.2)
@@ -198,13 +210,6 @@ class AttenuatorAdjustmentPage(QWidget):
         self.channel_combo.currentIndexChanged.connect(self._on_channel_changed)
         form.addRow("Analytical Channel", self.channel_combo)
 
-        self._unit_label = QLabel()
-        form.addRow("Emission Unit", self._unit_label)
-        self.change_unit_button = QPushButton(
-            "Change emission unit in Instrument Configuration"
-        )
-        self.change_unit_button.clicked.connect(self._on_change_unit)
-        form.addRow("", self.change_unit_button)
         self._guidance_label = QLabel()
         self._guidance_label.setWordWrap(True)
         form.addRow("Adjustment Guidance", self._guidance_label)
@@ -250,20 +255,12 @@ class AttenuatorAdjustmentPage(QWidget):
     def _load(self):
         session = get_session()
         try:
-            config = get_or_create_instrument_configuration(session)
-            self._context = load_adjustment_context(
-                session, self.group_id, config.emission_unit_type
-            )
+            self._context = load_adjustment_context(session, self.group_id)
         finally:
             session.close()
 
-        preset = self._context["preset"]
-        self.graph.set_target_band(preset.target_min, preset.target_max)
-        self._unit_label.setText(preset.emission_unit_type.replace("_", "-"))
-        self._guidance_label.setText(
-            f"Scale x{preset.scale}; graduation {preset.graduation_min}-{preset.graduation_max}; "
-            f"integration {preset.integration_ms / 1000:.0f}s; target {preset.target_min:.1f}-{preset.target_max:.1f}."
-        )
+        self.graph.set_target_band(ATT_ADJUSTMENT_TARGET_MIN, ATT_ADJUSTMENT_TARGET_MAX)
+        self._guidance_label.setText(adjustment_guidance_text())
         for channel in self._context["channels"]:
             self.channel_combo.addItem(
                 f"{channel['itg']}: {channel['ele']}", channel
@@ -289,11 +286,6 @@ class AttenuatorAdjustmentPage(QWidget):
             f"Configured integration {channel.get('group_integration_ms', 0)} ms"
         )
 
-    def _on_change_unit(self):
-        """Open the system-level setting; HPSG/HVS is not group-specific."""
-        if hasattr(self.main_window, "_open_instrument_configuration"):
-            self.main_window._open_instrument_configuration()
-
     def _on_start(self):
         channel = self._selected_channel()
         if not channel:
@@ -315,7 +307,6 @@ class AttenuatorAdjustmentPage(QWidget):
         self._worker = AdjustmentWorker(
             self._context["condition"],
             channel,
-            self._context["preset"],
             self.att_spin.value(),
         )
         self._thread = QThread(self)
@@ -373,8 +364,7 @@ class AttenuatorAdjustmentPage(QWidget):
             for item in self._history.readings
         ]
         self.graph.set_history(graph_history)
-        preset = self._context["preset"]
-        in_target = preset.target_min <= reading.intensity <= preset.target_max
+        in_target = is_in_target(reading.intensity)
         row = self.readings_table.rowCount()
         self.readings_table.insertRow(row)
         values = [

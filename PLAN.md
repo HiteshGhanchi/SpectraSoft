@@ -70,7 +70,7 @@ then daily use, reports and maintenance.
 |---|---------|-----------------|--------|------|
 | 0 | Foundation: saving, run history, hardware rules | Database, models, error handling | — | Chapter 0 below (detailed task plan) |
 | 1 | Startup & app shell | Homepage + navbar | Ch 2, 4 | Chapter 1 below |
-| 2 | Reference setup | Site settings | 5.18, source codes, emission unit | Chapter 2 below |
+| 2 | Reference setup | Site settings | 5.18, source codes | Chapter 2 below |
 | 3 | Method registration | Sign-up / profile | 5.1 steps 1–5 (5.3–5.6) | Chapter 3 below |
 | 4 | Manual scanning & ATT adjustment | First API call | Steps 6–7 (11.2, Ch 6) | Chapter 4 below |
 | 5 | Drift-correction setup: Jobs 5, 8, 3, 6 | Core feature | Steps 8–12 (9.9, 5.7, 9.6, 9.4, 9.8) | Chapter 5 below |
@@ -367,7 +367,7 @@ existing repository tests do.
   - `list_revisions(session, scope: str | None = None, key: str | None = None, group_id: int | None = None) -> list[ConfigRevision]` — newest first.
   - `build_config_snapshot(session, group_id: int) -> dict` with keys
     `group` (`id`, `name`, `pages`: `{field: data}` for `PAGE_FIELDS`),
-    `instrument` (`emission_unit_type`), `working_curves` (active curves:
+    `working_curves` (active curves:
     `id`, `element_key`, `name`, `curve_type`, `a`, `b`, `c`, `d`),
     `matrix_corrections` (active rows: `id`, `target_element_key`,
     `interfering_element_key`, `correction_type`, `coefficient`,
@@ -598,25 +598,26 @@ top-level menus.
 ## Chapter 2 — Reference Setup
 
 **Manual:** 5.1 preface and 5.18 (element name & wavelength table, set by the
-manufacturer), source codes used by 5.4, emission unit (HPSG-300 / HVS)
+manufacturer), source codes used by 5.4 and 11.6
 **Code:** `ui/settings/master_elements_page.py`, `ui/settings/source_codes_page.py`,
-`ui/settings/instrument_configuration_page.py`,
-`core/persistence/reference_data.py`, `core/persistence/configuration.py`,
+`core/persistence/reference_data.py`,
 `import_data/`
 **Depends on:** Chapter 1
 
 ### Story
 The instrument's fixed facts: the 45 element channels (ITG → element,
 wavelength), the 16 source codes (now sent on Port B bits 0–3; Normal Spark =
-9), and the installed emission unit. The manual says the element table is not
+9). The manual says the element table is not
 changed without the manufacturer's direction — set once, then protected.
+There is no emission-unit (HPSG-300 / HVS) setting: the manual has none.
+ATT Adjustment uses each group's Page 1 integration time and shows the
+manual's HPSG/HVS table as reference only (removed 2026-12-05).
 
 ### Data saved
 | Object | Table | When |
 |---|---|---|
 | Element channels | `master_elements` + `config_revisions` | Save |
 | Source codes | `source_codes` + `config_revisions` | Save |
-| Emission unit | `instrument_configuration` + `config_revisions` | Save |
 
 ### Review checklist
 - [ ] Element table matches the physical instrument.
@@ -626,7 +627,6 @@ changed without the manufacturer's direction — set once, then protected.
 ### Tests to add
 - `test_master_elements_save_records_revision`
 - `test_source_codes_save_records_revision`
-- `test_instrument_configuration_save_records_revision`
 
 ### Hardware checks
 - [ ] Each source code in use produces the expected Port B byte on the bench.

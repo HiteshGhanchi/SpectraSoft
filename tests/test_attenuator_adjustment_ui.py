@@ -47,28 +47,28 @@ class AttenuatorAdjustmentUITests(unittest.TestCase):
     def test_context_loads_only_selected_group_channels(self):
         from ui.adjustment.attenuator_adjustment_page import load_adjustment_context
 
-        context = load_adjustment_context(self.session, self.group_id, "HVS")
+        context = load_adjustment_context(self.session, self.group_id)
 
         self.assertEqual([channel["itg"] for channel in context["channels"]], [3])
         self.assertEqual(context["channels"][0]["att_value"], 7)
         self.assertEqual(context["channels"][0]["group_integration_ms"], 300)
         self.assertEqual(context["channels"][0]["source"], "B: Normal Spark")
-        self.assertEqual(context["preset"].integration_ms, 15000)
+        self.assertNotIn("preset", context)
 
-    def test_adjustment_page_explains_unit_is_changed_in_instrument_settings(self):
+    def test_adjustment_page_shows_manual_guide_without_unit_setting(self):
         from ui.adjustment.attenuator_adjustment_page import AttenuatorAdjustmentPage
 
         with patch(
-            "ui.adjustment.attenuator_adjustment_page.get_or_create_instrument_configuration",
-            return_value=Mock(emission_unit_type="HVS"),
+            "ui.adjustment.attenuator_adjustment_page.get_session",
+            return_value=self.session,
         ):
             page = AttenuatorAdjustmentPage(Mock(), self.group_id, "LOW_ALLOY_STEEL")
 
-        self.assertEqual(page._unit_label.text(), "HVS")
-        self.assertEqual(
-            page.change_unit_button.text(),
-            "Change emission unit in Instrument Configuration",
-        )
+        guide = page._guidance_label.text()
+        self.assertIn("HPSG-300", guide)
+        self.assertIn("HVS", guide)
+        self.assertIn("Page 1", guide)
+        self.assertFalse(hasattr(page, "change_unit_button"))
 
     def test_graph_stores_target_band_and_history_for_rendering(self):
         from ui.adjustment.adjustment_graph import (
@@ -87,7 +87,7 @@ class AttenuatorAdjustmentUITests(unittest.TestCase):
     def test_adjustment_worker_rejects_out_of_range_att(self):
         from ui.adjustment.attenuator_adjustment_page import AdjustmentWorker
 
-        worker = AdjustmentWorker({}, {"itg": 3, "ele": "C", "seq": "1"}, Mock(), 10)
+        worker = AdjustmentWorker({}, {"itg": 3, "ele": "C", "seq": "1"}, 10)
 
         with self.assertRaises(ValueError):
             worker.update_att(64)
@@ -97,7 +97,7 @@ class AttenuatorAdjustmentUITests(unittest.TestCase):
 
         controller = Mock()
         controller.connect.return_value = False
-        worker = AdjustmentWorker({}, {"itg": 3, "ele": "C", "seq": "1"}, Mock(), 10)
+        worker = AdjustmentWorker({}, {"itg": 3, "ele": "C", "seq": "1"}, 10)
 
         with patch(
             "ui.adjustment.attenuator_adjustment_page.create_spectrometer_controller",

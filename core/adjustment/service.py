@@ -9,30 +9,18 @@ from import_data.constants import (
     ATT_ADJUSTMENT_TARGET_MIN,
     ATTENUATOR_MAX_VALUE,
     ATTENUATOR_MIN_VALUE,
-    EMISSION_UNIT_HPSG_300,
-    EMISSION_UNIT_HVS,
-    HPSG_300_ADJUSTMENT_GRADUATION_MAX,
-    HPSG_300_ADJUSTMENT_GRADUATION_MIN,
-    HPSG_300_ADJUSTMENT_INTEGRATION_MS,
-    HPSG_300_ADJUSTMENT_SCALE,
-    HVS_ADJUSTMENT_GRADUATION_MAX,
-    HVS_ADJUSTMENT_GRADUATION_MIN,
-    HVS_ADJUSTMENT_INTEGRATION_MS,
-    HVS_ADJUSTMENT_SCALE,
 )
 from core.hardware.sequence_engine import SequenceEngine
 from core.persistence.models import AnalyticalGroup
 
 
-@dataclass(frozen=True)
-class AdjustmentPreset:
-    emission_unit_type: str
-    scale: int
-    graduation_min: int
-    graduation_max: int
-    integration_ms: int
-    target_min: float = ATT_ADJUSTMENT_TARGET_MIN
-    target_max: float = ATT_ADJUSTMENT_TARGET_MAX
+# Manual section 6 reference table, shown to the operator as guidance only.
+# The group's own Page 1 already fixes the spark and integration time, so the
+# software never needs to know which emission unit is installed.
+ADJUSTMENT_GUIDE = (
+    ("HPSG-300", "x2", "6-7", "4 s"),
+    ("HVS", "x5", "4-5", "15 s"),
+)
 
 
 @dataclass(frozen=True)
@@ -59,26 +47,23 @@ class AdjustmentHistory:
         return reading
 
 
-def get_adjustment_preset(emission_unit_type: str) -> AdjustmentPreset:
-    """Return manual-defined adjustment guidance for an emission unit."""
-    value = str(emission_unit_type).strip().upper()
-    if value == EMISSION_UNIT_HPSG_300:
-        return AdjustmentPreset(
-            emission_unit_type=value,
-            scale=HPSG_300_ADJUSTMENT_SCALE,
-            graduation_min=HPSG_300_ADJUSTMENT_GRADUATION_MIN,
-            graduation_max=HPSG_300_ADJUSTMENT_GRADUATION_MAX,
-            integration_ms=HPSG_300_ADJUSTMENT_INTEGRATION_MS,
+def is_in_target(intensity: float) -> bool:
+    """Manual section 6: adjust to an intensity of 0.5-0.6."""
+    return ATT_ADJUSTMENT_TARGET_MIN <= intensity <= ATT_ADJUSTMENT_TARGET_MAX
+
+
+def group_integration_ms(group_condition: dict, seq) -> int:
+    """Integration time Page 1 sets for one sequence, in milliseconds."""
+    try:
+        value = int((group_condition or {}).get(f"integ_seq{seq}", 0) or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        raise ValueError(
+            f"Page 1 has no integration time for SEQ {seq}. "
+            "Set it on Page 1 before adjusting this channel."
         )
-    if value == EMISSION_UNIT_HVS:
-        return AdjustmentPreset(
-            emission_unit_type=value,
-            scale=HVS_ADJUSTMENT_SCALE,
-            graduation_min=HVS_ADJUSTMENT_GRADUATION_MIN,
-            graduation_max=HVS_ADJUSTMENT_GRADUATION_MAX,
-            integration_ms=HVS_ADJUSTMENT_INTEGRATION_MS,
-        )
-    raise ValueError(f"Unsupported emission unit '{emission_unit_type}'")
+    return value
 
 
 def validate_att_value(att_value: int) -> int:
@@ -160,7 +145,6 @@ class AttenuatorAdjustmentRunner:
         self,
         group_condition: dict,
         channel: dict,
-        preset: AdjustmentPreset,
         att_value: int,
     ) -> AdjustmentReading:
         valid, message = validate_adjustment_channel(channel)
@@ -170,6 +154,7 @@ class AttenuatorAdjustmentRunner:
         itg_no = int(channel["itg"])
         element_name = str(channel["ele"])
         seq = str(channel["seq"])
+        integration_ms = group_integration_ms(group_condition, seq)
 
         try:
             if not self.controller.set_attenuator(itg_no, value):
@@ -188,7 +173,7 @@ class AttenuatorAdjustmentRunner:
                 raise RuntimeError("Prespark failed")
 
             results = self.controller.integrate(
-                preset.integration_ms,
+                integration_ms,
                 [{"itg": itg_no, "ele": element_name}],
             )
             raw_value = results.get(element_name)

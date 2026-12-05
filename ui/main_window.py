@@ -59,17 +59,6 @@ class MainWindow(QMainWindow):
         self.action_source.triggered.connect(self._open_source_codes)
         source_m.addAction(self.action_source)
 
-        # ── Instrument Settings ──────────────────────────────────────────
-        settings_m = mb.addMenu("Settings")
-        self.action_instrument_configuration = QAction(
-            "Instrument Configuration", self
-        )
-        self.action_instrument_configuration.setCheckable(True)
-        self.action_instrument_configuration.triggered.connect(
-            self._open_instrument_configuration
-        )
-        settings_m.addAction(self.action_instrument_configuration)
-
         # ── Attenuator Adjustment ─────────────────────────────────────────
         adjustment_m = mb.addMenu("Attenuator Adjustment")
         self.action_attenuator_adjustment = QAction(
@@ -278,12 +267,6 @@ class MainWindow(QMainWindow):
         from ui.settings.source_codes_page import SourceCodesPage
         self._set_active_menu(self.action_source)
         self.set_right_widget(SourceCodesPage(self))
-
-    def _open_instrument_configuration(self):
-        from ui.settings.instrument_configuration_page import InstrumentConfigurationPage
-
-        self._set_active_menu(self.action_instrument_configuration)
-        self.set_right_widget(InstrumentConfigurationPage(self))
 
     def _open_attenuator_adjustment(self):
         gid, gname = self._get_current_group()

@@ -73,13 +73,17 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
     from core.persistence.reference_data import seed_reference_data
-    from core.persistence.configuration import get_or_create_instrument_configuration
     from core.persistence.working_curve_repository import migrate_working_curve_json
     from core.persistence.matrix_correction_repository import migrate_matrix_json
 
+    # The emission-unit setting was removed: the manual has no such setting,
+    # and ATT adjustment now uses each group's own Page 1 integration time.
+    # Drop its table from older databases so backups stay schema-compatible.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE IF EXISTS instrument_configuration")
+
     session = SessionLocal()
     try:
-        get_or_create_instrument_configuration(session)
         seed_reference_data(session)
         migrate_working_curve_json(session)
         migrate_matrix_json(session)

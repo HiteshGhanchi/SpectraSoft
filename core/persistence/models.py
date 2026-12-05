@@ -289,29 +289,6 @@ class ResultCalculationSetting(Base):
     settings = Column(JSON, nullable=False, default=dict)
 
 
-class InstrumentConfiguration(Base):
-    """The installed emission-unit configuration for the whole instrument."""
-
-    __tablename__ = "instrument_configuration"
-
-    id = Column(Integer, primary_key=True)
-    emission_unit_type = Column(String(20), nullable=False)
-
-    __table_args__ = (
-        CheckConstraint("id = 1", name="ck_instrument_configuration_singleton"),
-        CheckConstraint(
-            "emission_unit_type IN ('HPSG_300', 'HVS')",
-            name="ck_instrument_configuration_emission_unit",
-        ),
-    )
-
-    def __repr__(self):
-        return (
-            f"<InstrumentConfiguration(id={self.id}, "
-            f"emission_unit_type='{self.emission_unit_type}')>"
-        )
-
-
 class SourceCode(Base):
     """
     16 fixed rows, entry_no 0-15.
