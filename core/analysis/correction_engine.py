@@ -597,6 +597,8 @@ class CorrectionEngine:
             elif mark == "-":
                 impurity_elements.append(self._canonical_key(name))
 
+        base_elements = list(dict.fromkeys(base_elements))
+
         # Require exactly one base element.
         if len(base_elements) != 1:
             return dict(concentrations)
@@ -604,6 +606,11 @@ class CorrectionEngine:
         base_name = base_elements[0]
 
         impurity_sum = 0.0
+
+        # a channel skip lists one NAME on two rows: count it once
+        impurity_elements = [
+            key for key in dict.fromkeys(impurity_elements) if key != base_name
+        ]
 
         for elem in impurity_elements:
             impurity_sum += self._get_canonical_value(

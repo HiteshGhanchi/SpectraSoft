@@ -38,8 +38,72 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
+from core.analysis.channel_identity import channel_labels
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
+from ui.analysis.job_page_style import (
+    INPUT_STYLE, SECONDARY_BUTTON, PRIMARY, _filled_button, style_table,
+)
+from ui.theme import COLORS
+
+
+def restyle_purity_page(page) -> None:
+    """Give Page 9 the application's look (same as Pages 4 to 8)."""
+    page.setStyleSheet("")
+    palette = page.palette()
+    palette.setColor(page.backgroundRole(), Qt.GlobalColor.white)
+    page.setPalette(palette)
+
+    page._title_bar.setFixedHeight(40)
+    page._title_bar.setContentsMargins(14, 0, 0, 0)
+    page._title_bar.setStyleSheet(
+        f"background:{COLORS['shell']};color:{COLORS['shell_text']};"
+        "font-size:12pt;font-weight:700;"
+    )
+    page._outer.setFrameShape(QFrame.Shape.NoFrame)
+    page._outer.setStyleSheet(f"background:{COLORS['canvas']};")
+    page._outer.layout().setContentsMargins(18, 14, 18, 10)
+    page._outer.layout().setSpacing(10)
+    page._page_title.setFixedHeight(30)
+    page._page_title.setStyleSheet(
+        f"QLabel{{background:transparent;color:{COLORS['shell']};"
+        "font-size:11pt;font-weight:700;border:none;}"
+    )
+    page._calc_label.setStyleSheet(
+        f"color:{COLORS['shell']};font-size:10pt;font-weight:600;background:transparent;"
+    )
+    page.calc_combo.setFixedSize(80, 32)
+    page.calc_combo.setStyleSheet(INPUT_STYLE)
+    page._note.setStyleSheet(
+        f"QLabel{{background:{COLORS['blue_soft']};color:{COLORS['shell']};"
+        f"border:1px solid {COLORS['border']};border-radius:6px;"
+        "padding:8px 12px;font-size:10pt;}}"
+    )
+    page._info_label.setStyleSheet(
+        f"color:{COLORS['muted']};font-size:9pt;background:transparent;border:none;"
+    )
+    style_table(page.table)
+    page.table.setEditTriggers(
+        QAbstractItemView.EditTrigger.DoubleClicked
+        | QAbstractItemView.EditTrigger.SelectedClicked
+        | QAbstractItemView.EditTrigger.EditKeyPressed
+    )
+    page.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+    page.table.verticalHeader().setDefaultSectionSize(30)
+    header = page.table.horizontalHeader()
+    for col in range(len(page.HEADERS)):
+        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+    page._btn_bar.setStyleSheet("background:transparent;")
+    page._btn_bar.layout().setContentsMargins(18, 4, 18, 12)
+    page._btn_bar.layout().setSpacing(8)
+    for button in page.findChildren(QPushButton):
+        button.setProperty("keepStyle", True)
+        button.setFixedHeight(32)
+        button.setMinimumWidth(96)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet(
+            _filled_button(*PRIMARY) if button.text() == "OK" else SECONDARY_BUTTON
+        )
 
 
 class PurityCalculationPage(QWidget):
@@ -86,7 +150,7 @@ class PurityCalculationPage(QWidget):
         root.setSpacing(0)
 
         # ── Title Bar ──────────────────────────────────────────────────────
-        bar = QLabel(f"Purity Calculation - {self.group_name}")
+        bar = self._title_bar = QLabel(f"Purity Calculation - {self.group_name}")
         bar.setFixedHeight(24)
         bar.setContentsMargins(12, 0, 0, 0)
         bar.setAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -98,7 +162,7 @@ class PurityCalculationPage(QWidget):
         root.addWidget(bar)
 
         # ── Outer Frame ──────────────────────────────────────────────────
-        outer = QFrame()
+        outer = self._outer = QFrame()
         outer.setFrameShape(QFrame.Shape.Box)
         outer.setFrameShadow(QFrame.Shadow.Sunken)
         outer.setLineWidth(2)
@@ -110,7 +174,7 @@ class PurityCalculationPage(QWidget):
         outer_layout.setSpacing(8)
 
         # ── Page Title ───────────────────────────────────────────────────
-        title = QLabel("PURITY CALCULATION INFORMATION")
+        title = self._page_title = QLabel("PURITY CALCULATION INFORMATION")
         title.setFixedHeight(24)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet(
@@ -128,7 +192,7 @@ class PurityCalculationPage(QWidget):
         switch_row = QHBoxLayout()
         switch_row.setSpacing(8)
 
-        calc_label = QLabel("Calculation Y/N:")
+        calc_label = self._calc_label = QLabel("Calculation Y/N:")
         calc_label.setStyleSheet("font:9pt Arial;color:black;")
         switch_row.addWidget(calc_label)
 
@@ -157,12 +221,12 @@ class PurityCalculationPage(QWidget):
         outer_layout.addLayout(switch_row)
 
         # ── Help Note ────────────────────────────────────────────────────
-        note = QLabel(
-            "Use '+' for the base element calculated by balance. "
-            "Use '-' for impurity elements subtracted from 100%. "
-            "Blank rows are ignored. Default Calculation Y/N is N."
+        note = self._note = QLabel(
+            "'+' marks the main component, calculated as Cb = 100 - (Ce1 + Ce2 + ...). "
+            "'-' marks an impurity element used in that sum. Blank = not used. "
+            "Give the main component an ORDER on Page 8, or it is not printed."
         )
-        note.setFixedHeight(42)
+        note.setFixedHeight(56)
         note.setWordWrap(True)
         note.setStyleSheet(
             "QLabel{"
@@ -244,7 +308,7 @@ class PurityCalculationPage(QWidget):
 
         ctrl_layout.addStretch()
 
-        info_lbl = QLabel(
+        info_lbl = self._info_label = QLabel(
             "If Calculation Y/N is N, Job X will skip purity balance calculation."
         )
         info_lbl.setStyleSheet(
@@ -260,7 +324,7 @@ class PurityCalculationPage(QWidget):
         outer_layout.addLayout(ctrl_layout)
 
         # ── Bottom Navigation ────────────────────────────────────────────
-        btn_bar = QWidget()
+        btn_bar = self._btn_bar = QWidget()
         btn_bar.setAutoFillBackground(True)
         btn_bar.setStyleSheet("background:#d4d0c8;")
 
@@ -287,6 +351,7 @@ class PurityCalculationPage(QWidget):
         nav.addWidget(cancel_btn)
 
         root.addWidget(btn_bar)
+        restyle_purity_page(self)
 
     # =========================================================================
     # Styles
@@ -325,19 +390,13 @@ class PurityCalculationPage(QWidget):
 
             rows = []
 
-            for idx, entry in enumerate(group.page_03_channel):
-                name = str(entry.get("name", "")).strip()
-                ele = str(entry.get("ele", "")).strip()
-                itg = str(entry.get("itg", "")).strip()
-
-                display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                if not display_name:
+            for channel in channel_labels(group.page_03_channel):
+                if not str(channel["label"]).strip():
                     continue
 
                 rows.append({
-                    "ar_no": str(idx + 1),
-                    "name": display_name,
+                    "ar_no": str(channel["ar_no"]),
+                    "name": channel["label"],
                     "mark": "",
                 })
 
@@ -455,6 +514,11 @@ class PurityCalculationPage(QWidget):
 
     def _merge_page3_with_saved(self, page3_rows: list, saved_rows: list) -> list:
         saved_lookup = {}
+        name_counts = {}
+
+        for row in page3_rows:
+            key = str(row.get("name", "")).strip().upper()
+            name_counts[key] = name_counts.get(key, 0) + 1
 
         for row in saved_rows:
             ar_no = str(row.get("ar_no", "")).strip()
@@ -469,10 +533,14 @@ class PurityCalculationPage(QWidget):
         merged = []
 
         for row in page3_rows:
-            ar_key = f"AR:{str(row.get('ar_no', '')).strip()}"
-            name_key = f"NAME:{str(row.get('name', '')).strip().upper()}"
-
-            saved = saved_lookup.get(ar_key) or saved_lookup.get(name_key)
+            name = str(row.get("name", "")).strip().upper()
+            saved = saved_lookup.get(f"AR:{str(row.get('ar_no', '')).strip()}")
+            if saved is not None:
+                saved_name = str(saved.get("name", "")).strip().upper()
+                if saved_name and saved_name != name:
+                    saved = None  # the row was reassigned on Page 3
+            elif name_counts.get(name) == 1:
+                saved = saved_lookup.get(f"NAME:{name}")
 
             if saved:
                 merged_row = dict(row)
@@ -517,15 +585,26 @@ class PurityCalculationPage(QWidget):
         if calc != "Y":
             return True
 
-        base_count = 0
+        marks = {}
 
         for row in range(self.table.rowCount()):
+            name = self._cell_text(row, self.COL_NAME).upper()
             mark = self._cell_text(row, self.COL_MARK)
+            marks.setdefault(name, set()).add(mark)
 
-            if mark == "+":
-                base_count += 1
+        # A channel skip uses one NAME on two rows: it counts as one element.
+        for name, found in marks.items():
+            if len(found) > 1:
+                self._show_msg(
+                    "Invalid Purity Setup",
+                    f"{name}: both rows of a channel skip need the same +/- mark.",
+                    QMessageBox.Icon.Warning
+                )
+                return False
 
-        if base_count != 1:
+        bases = [name for name, found in marks.items() if "+" in found]
+
+        if len(bases) != 1:
             self._show_msg(
                 "Invalid Purity Setup",
                 "When Calculation Y/N is Y, exactly one base element must be marked with '+'.",
