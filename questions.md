@@ -229,20 +229,20 @@ asks the question in plain words.
 
 ---
 
-## Q11. Are AC and MC both applied to one result, and which row serves a channel skip?
+## Q11. How are AC and MC applied to one result, and which row serves a channel skip?
 
-**Where:** Page 7 (manual 5.10) and the content analysis.
+**Where:** Page 7 (manual 5.10), Job 4 (manual 8.8) and the content analysis.
 
 **What the manual says**
-- AC = Ct - C0 (additive) and MC = Ct / C0 (multiplicative) are two ways of correcting
-  the same difference.
+- AC = Ct - C0 (additive) and MC = Ct / C0 (multiplicative) are both calculated and filed.
 - The analysis text reads "C > Ct then C_AC = C + AC" and "C > Ct then C_MC = C x MC".
   The second condition looks like a misprint.
 
 **What the software does now**
-- It applies both to every result: C x MC + AC. With real values for both this corrects twice.
-- Job 4 files AC and MC and Page 7 keeps one row per AR. For a channel-skip pair the
-  software uses the first row for the merged result.
+- Job 4 files both AC and MC (within D1: AC 0, MC 1; beyond D2: "Range Over!!", old values stay).
+- When Page 7 has a TARGET, a result above it becomes C + AC and any other result C x MC
+  (the second "C > Ct" is read as "otherwise"). Without a TARGET it uses C x MC + AC as before.
+- For a channel-skip pair Job 4 files the same AC and MC on both rows and the analysis uses the first row.
 
 **Questions**
 1. Is the result C + AC for one side of the target and C x MC for the other (which side)?

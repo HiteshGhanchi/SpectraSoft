@@ -511,8 +511,14 @@ class CorrectionEngine:
 
             ac = self._to_float(row.get("ac", ""), 0.0)
             mc = self._to_float(row.get("mc", ""), 1.0)
+            target = self._to_float(row.get("target", ""), 0.0)
 
-            corrected[elem_name] = (c_value * mc) + ac
+            if target > 0.0:
+                # manual 5.10: above the target the content is C + AC, otherwise
+                # C x MC (AC and MC are two forms of the same correction, never both)
+                corrected[elem_name] = c_value + ac if c_value > target else c_value * mc
+            else:
+                corrected[elem_name] = (c_value * mc) + ac
 
         return corrected
 

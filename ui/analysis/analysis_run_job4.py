@@ -16,21 +16,11 @@ Workflow:
 6. User presses Cal / File.
 7. Job 4 updates Page 7 AC / MC for rows whose SPL matches selected sample.
 
-Correction modes:
-- AC Additive:
-      AC = TARGET - C0
-      MC = 1.0000
-
-- MC Multiplicative:
-      MC = TARGET / C0
-      AC = 0.00000
-
-Limit behavior:
-- If abs(TARGET - C0) <= D1, no correction is applied:
-      AC = 0.00000
-      MC = 1.0000
-
-- If D2 > 0 and abs(TARGET - C0) > D2, the row is skipped.
+Correction (manual 5.10 and 8.8), with Ct = TARGET, C0 = average content:
+- |Ct - C0| <= D1:       no correction, MC = 1.0000, AC = 0.00000
+- D1 < |Ct - C0| <= D2:  MC = Ct / C0 and AC = Ct - C0 are both filed
+- |Ct - C0| > D2:        "Range Over!!", the previous AC and MC stay
+  (D2 is a required entry on Page 7)
 
 Where:
     C0 = calculated content before Page 7 master correction.
@@ -47,6 +37,8 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
+from ui.analysis.job_page_style import restyle_job_page
+from core.analysis.channel_identity import channel_labels
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
@@ -60,9 +52,6 @@ import csv
 
 class Job4RunPage(QWidget):
     """Job 4: Master Curve Recalibration page."""
-
-    MODE_AC = "AC"
-    MODE_MC = "MC"
 
     def __init__(self, main_window, group_id: int, group_name: str, job_type: str = "4"):
         super().__init__()
@@ -95,6 +84,7 @@ class Job4RunPage(QWidget):
         self._build_ui()
         self._populate_sample_combo()
         self._update_table()
+        restyle_job_page(self)
 
     # =========================================================================
     # UI
@@ -172,7 +162,7 @@ class Job4RunPage(QWidget):
         outer_layout.addWidget(self.status_label)
 
         # ── ST Counter ───────────────────────────────────────────────────
-        self.st_counter = QLabel("ST No.: —")
+        self.st_counter = QLabel("Burn: —")
         self.st_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.st_counter.setStyleSheet("font:bold 9pt Arial; color:#555555;")
         outer_layout.addWidget(self.st_counter)
@@ -314,18 +304,6 @@ class Job4RunPage(QWidget):
         self.sample_combo.setStyleSheet(self._combo_style())
         row.addWidget(self.sample_combo)
 
-        lbl_mode = QLabel("Correction Mode:")
-        lbl_mode.setStyleSheet("color:black;font:9pt Arial;")
-        row.addWidget(lbl_mode)
-
-        self.mode_combo = QComboBox()
-        self.mode_combo.setFixedWidth(180)
-        self.mode_combo.addItem("AC Additive", self.MODE_AC)
-        self.mode_combo.addItem("MC Multiplicative", self.MODE_MC)
-        self.mode_combo.setCurrentIndex(0)
-        self.mode_combo.setStyleSheet(self._combo_style())
-        row.addWidget(self.mode_combo)
-
         row.addStretch()
         layout.addLayout(row)
 
@@ -374,15 +352,11 @@ class Job4RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and isinstance(group.page_03_channel, list):
-                for entry in group.page_03_channel:
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
-                    itg = str(entry.get("itg", "")).strip()
-
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                    if display_name:
-                        self.element_names.append(display_name)
+                # one row per element NAME (a channel skip gives one result)
+                for channel in channel_labels(group.page_03_channel):
+                    label = str(channel["label"]).strip()
+                    if label and label not in self.element_names:
+                        self.element_names.append(label)
 
         finally:
             session.close()
@@ -433,9 +407,6 @@ class Job4RunPage(QWidget):
 
     def _current_sample(self) -> str:
         return str(self.sample_combo.currentData() or "").strip().upper()
-
-    def _current_mode(self) -> str:
-        return str(self.mode_combo.currentData() or self.MODE_AC)
 
     def _load_group_data_for_correction(self) -> dict:
         """
@@ -550,25 +521,21 @@ class Job4RunPage(QWidget):
     # Correction Path Before Page 7
     # =========================================================================
 
-    def _apply_pre_master_corrections(self, intensities: dict) -> dict:
+    def _apply_pre_master_corrections(self, results: dict) -> dict:
+        """Content before the master curve correction (manual 8.8).
+
+        Drift and working curve per analytical row (AR), channel skip merged to
+        one content per NAME, then the matrix correction. Page 7 is not applied.
         """
-        Convert pre-correction intensities into content before master correction.
+        engine = CorrectionEngine(self._load_group_data_for_correction())
+        by_channel = results.get("channel_intensities") if isinstance(results, dict) else None
+        if isinstance(by_channel, dict) and by_channel:
+            drifted = engine.apply_drift_by_channel(by_channel)
+            contents = engine.apply_working_curve_by_channel(drifted)
+            return engine.apply_matrix(engine.merge_channel_skip(contents))
 
-        Chain:
-            Page 4 drift correction
-            Page 5 working curve
-            Page 6 matrix correction
-
-        Page 7 master correction is intentionally not applied here.
-        """
-        group_data = self._load_group_data_for_correction()
-        engine = CorrectionEngine(group_data)
-
-        drift_corrected = engine.apply_drift(intensities)
-        content = engine.apply_working_curve(drift_corrected)
-        matrix_corrected = engine.apply_matrix(content)
-
-        return matrix_corrected
+        content = engine.apply_working_curve(engine.apply_drift(results))
+        return engine.apply_matrix(content)
 
     # =========================================================================
     # Actions
@@ -600,7 +567,6 @@ class Job4RunPage(QWidget):
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.sample_combo.setEnabled(False)
-        self.mode_combo.setEnabled(False)
 
         self.status_label.setText(f"Starting master curve recalibration for {sample}...")
         self.progress_bar.setValue(0)
@@ -642,7 +608,7 @@ class Job4RunPage(QWidget):
         else:
             pre_corrected = results
 
-        content_before_master = self._apply_pre_master_corrections(pre_corrected)
+        content_before_master = self._apply_pre_master_corrections(results)
 
         self.an_count += 1
         self.tan_count += 1
@@ -650,7 +616,7 @@ class Job4RunPage(QWidget):
 
         self.results.append(content_before_master)
 
-        self.st_counter.setText(f"ST No.: {len(self.results)}")
+        self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
 
         self.status_label.setText(
@@ -665,7 +631,6 @@ class Job4RunPage(QWidget):
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
         self.sample_combo.setEnabled(True)
-        self.mode_combo.setEnabled(True)
         self.progress_bar.setValue(0)
 
     def _on_finished(self):
@@ -691,9 +656,8 @@ class Job4RunPage(QWidget):
                 return
 
         self.results = []
-        self.st_counter.setText("ST No.: —")
+        self.st_counter.setText("Burn: —")
         self.sample_combo.setEnabled(True)
-        self.mode_combo.setEnabled(True)
         self._update_table()
         self.status_label.setText("Current master sample reset.")
 
@@ -737,6 +701,10 @@ class Job4RunPage(QWidget):
                 self,
                 "No Rows Updated",
                 f"No Page 7 rows were updated.\n\nSkipped rows: {skipped}"
+                + (
+                    "\n\nRange Over!!: " + ", ".join(dict.fromkeys(self._range_over))
+                    if self._range_over else ""
+                )
             )
             return
 
@@ -747,6 +715,11 @@ class Job4RunPage(QWidget):
             f"SPL Sample: {sample}\n"
             f"Rows updated: {updated}\n"
             f"Rows skipped: {skipped}"
+            + (
+                "\n\nRange Over!! (previous AC and MC kept): "
+                + ", ".join(dict.fromkeys(self._range_over))
+                if getattr(self, "_range_over", None) else ""
+            )
         )
 
         self.status_label.setText(
@@ -757,11 +730,10 @@ class Job4RunPage(QWidget):
         """
         File calculated AC/MC into Page 7 rows where SPL equals sample.
         """
-        mode = self._current_mode()
-
         session = get_session()
         updated = 0
         skipped = 0
+        self._range_over = []
 
         try:
             group = session.get(AnalyticalGroup, self.group_id)
@@ -806,33 +778,19 @@ class Job4RunPage(QWidget):
                 error = target - c0
                 abs_error = abs(error)
 
-                # If within inner limit, no correction.
-                if d1 > 0.0 and abs_error <= d1:
+                # manual 5.10: within D1 no correction; up to D2 both
+                # coefficients are calculated; beyond D2 "Range Over!!" and the
+                # previous AC and MC stay. D2 is a required entry.
+                if abs_error <= d1:
                     row["ac"] = "0.00000"
                     row["mc"] = "1.0000"
-                    updated += 1
-                    continue
-
-                # If beyond outer limit, skip.
-                # D2 = 0 means no outer limit is enforced.
-                if d2 > 0.0 and abs_error > d2:
-                    skipped += 1
-                    continue
-
-                if mode == self.MODE_MC:
-                    if c0 == 0.0:
-                        skipped += 1
-                        continue
-
-                    mc = target / c0
-                    ac = 0.0
-
+                elif d2 > 0.0 and abs_error <= d2 and c0 != 0.0:
+                    row["ac"] = f"{error:.5f}"
+                    row["mc"] = f"{target / c0:.4f}"
                 else:
-                    mc = 1.0
-                    ac = error
-
-                row["ac"] = f"{ac:.5f}"
-                row["mc"] = f"{mc:.4f}"
+                    skipped += 1
+                    self._range_over.append(elem)
+                    continue
 
                 updated += 1
 
@@ -867,7 +825,6 @@ class Job4RunPage(QWidget):
         title = f"SpectraSoft Job 4 Master Curve Recalibration Report - {self.group_name}"
         timestamp = QDate.currentDate().toString("dd-MM-yyyy")
         sample = self._current_sample() or "Unknown"
-        mode = self.mode_combo.currentText()
 
         rows = []
 
@@ -903,7 +860,6 @@ class Job4RunPage(QWidget):
             <h1>{title}</h1>
             <p><b>Date:</b> {timestamp}</p>
             <p><b>SPL Sample:</b> {sample}</p>
-            <p><b>Correction Mode:</b> {mode}</p>
             <p><b>Burns:</b> {len(self.results)}</p>
 
             <table>

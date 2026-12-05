@@ -29,6 +29,7 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
+from ui.analysis.job_page_style import restyle_job_page
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.analysis.channel_identity import (
@@ -74,6 +75,7 @@ class Job5RunPage(QWidget):
         self._setup_job_ui()
         self._load_elements()
         self._update_table()
+        restyle_job_page(self)
 
     # =========================================================================
     # UI Construction
@@ -148,7 +150,7 @@ class Job5RunPage(QWidget):
         outer_layout.addWidget(self.status_label)
 
         # ── ST Counter ───────────────────────────────────────────────────
-        self.st_counter = QLabel("ST No.: —")
+        self.st_counter = QLabel("Burn: —")
         self.st_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.st_counter.setStyleSheet("font:bold 9pt Arial; color:#555555;")
         outer_layout.addWidget(self.st_counter)
@@ -511,7 +513,7 @@ class Job5RunPage(QWidget):
 
         self.results.append(data)
 
-        self.st_counter.setText(f"ST No.: {len(self.results)}")
+        self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
 
         overflows = results.get("overflows", [])
@@ -554,7 +556,7 @@ class Job5RunPage(QWidget):
 
             if reply == QMessageBox.StandardButton.Yes:
                 self.results = []
-                self.st_counter.setText("ST No.: —")
+                self.st_counter.setText("Burn: —")
                 self._update_table()
                 self.status_label.setText("Reset. Ready for new sample.")
 

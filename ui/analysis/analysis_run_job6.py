@@ -31,6 +31,12 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
+from ui.analysis.job_page_style import restyle_job_page
+from core.analysis.channel_identity import (
+    channel_display_name,
+    channel_result_key,
+    normalized_channel_rows,
+)
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
@@ -60,6 +66,7 @@ class Job6RunPage(QWidget):
         self.results = []
 
         self.element_names = []
+        self.channel_rows = []
 
         self.an_count = 0
         self.tan_count = 0
@@ -73,6 +80,7 @@ class Job6RunPage(QWidget):
         self._setup_job_ui()
         self._load_elements()
         self._update_table()
+        restyle_job_page(self)
 
     # =========================================================================
     # UI
@@ -147,7 +155,7 @@ class Job6RunPage(QWidget):
         outer_layout.addWidget(self.status_label)
 
         # ── ST Counter ───────────────────────────────────────────────────
-        self.st_counter = QLabel("ST No.: —")
+        self.st_counter = QLabel("Burn: —")
         self.st_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.st_counter.setStyleSheet("font:bold 9pt Arial; color:#555555;")
         outer_layout.addWidget(self.st_counter)
@@ -334,15 +342,23 @@ class Job6RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for entry in group.page_03_channel:
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
+                for index, entry in enumerate(
+                    normalized_channel_rows(group.page_03_channel)
+                ):
+                    ar_no = entry.get("ar_no", index + 1)
                     itg = str(entry.get("itg", "")).strip()
+                    display_name = channel_display_name(entry, index)
 
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
+                    if not display_name:
+                        continue
 
-                    if display_name:
-                        self.element_names.append(display_name)
+                    self.channel_rows.append({
+                        "ar_no": ar_no,
+                        "itg": itg,
+                        "label": f"AR {ar_no} | {display_name} | ITG {itg}",
+                        "result_key": channel_result_key(entry, index),
+                    })
+                    self.element_names.append(display_name)
 
         finally:
             session.close()
@@ -390,7 +406,7 @@ class Job6RunPage(QWidget):
         num_burns = len(self.results)
         num_cols = 2 + num_burns
 
-        self.table.setRowCount(len(self.element_names))
+        self.table.setRowCount(len(self.channel_rows))
         self.table.setColumnCount(num_cols)
 
         headers = ["Element", "AVE"]
@@ -406,29 +422,27 @@ class Job6RunPage(QWidget):
         for i in range(num_burns):
             self.table.setColumnWidth(2 + i, 90)
 
-        averages = self._calculate_averages()
-
-        for row, elem in enumerate(self.element_names):
-            elem_item = QTableWidgetItem(elem)
+        for row, channel in enumerate(self.channel_rows):
+            elem_item = QTableWidgetItem(channel["label"])
             elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setItem(row, 0, elem_item)
 
-            if elem in averages:
-                avg_item = QTableWidgetItem(f"{averages:.5f}")
+            values = []
+            for burn in self.results:
+                try:
+                    values.append(float(burn.get(channel["result_key"], 0.0)))
+                except (TypeError, ValueError):
+                    values.append(0.0)
+
+            if values:
+                avg_item = QTableWidgetItem(f"{sum(values) / len(values):.5f}")
                 avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
                 self.table.setItem(row, 1, avg_item)
 
-            for burn_index, burn in enumerate(self.results):
-                val = burn.get(elem, 0.0)
-
-                try:
-                    val_float = float(val)
-                except (TypeError, ValueError):
-                    val_float = 0.0
-
-                val_item = QTableWidgetItem(f"{val_float:.5f}")
-                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 2 + burn_index, val_item)
+                for burn_index, val in enumerate(values):
+                    val_item = QTableWidgetItem(f"{val:.5f}")
+                    val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
+                    self.table.setItem(row, 2 + burn_index, val_item)
 
         self.table.resizeRowsToContents()
 
@@ -458,13 +472,13 @@ class Job6RunPage(QWidget):
     # Correction
     # =========================================================================
 
-    def _apply_drift_correction(self, intensities: dict) -> dict:
-        """
-        Apply Page 4 drift correction using CorrectionEngine.
-        """
-        group_data = self._load_group_data_for_correction()
-        engine = CorrectionEngine(group_data)
-        return engine.apply_drift(intensities)
+    def _apply_drift_correction(self, results: dict) -> dict:
+        """I_DC = k (alpha I + beta) per analytical row (AR key), manual 9.8."""
+        engine = CorrectionEngine(self._load_group_data_for_correction())
+        by_channel = results.get("channel_intensities") if isinstance(results, dict) else None
+        if isinstance(by_channel, dict) and by_channel:
+            return engine.apply_drift_by_channel(by_channel)
+        return engine.apply_drift(results)
 
     # =========================================================================
     # Actions
@@ -528,7 +542,7 @@ class Job6RunPage(QWidget):
         else:
             pre_corrected = results
 
-        corrected = self._apply_drift_correction(pre_corrected)
+        corrected = self._apply_drift_correction(results)
 
         self.an_count += 1
         self.tan_count += 1
@@ -536,7 +550,7 @@ class Job6RunPage(QWidget):
 
         self.results.append(corrected)
 
-        self.st_counter.setText(f"ST No.: {len(self.results)}")
+        self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
 
         self.status_label.setText(f"Burn {len(self.results)} complete. Drift correction applied.")
@@ -571,7 +585,7 @@ class Job6RunPage(QWidget):
 
             if reply == QMessageBox.StandardButton.Yes:
                 self.results = []
-                self.st_counter.setText("ST No.: —")
+                self.st_counter.setText("Burn: —")
                 self._update_table()
                 self.status_label.setText("Reset. Ready for new sample.")
 
