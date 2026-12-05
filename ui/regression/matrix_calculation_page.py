@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
+from core.analysis.channel_identity import channel_keys
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.analysis.matrix_correction_service import (
@@ -374,22 +375,17 @@ class MatrixCalculationPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and isinstance(group.page_03_channel, list):
-                for idx, entry in enumerate(group.page_03_channel):
-                    ar_no = str(idx + 1)
-
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
-                    itg = str(entry.get("itg", "")).strip()
-
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                    if display_name:
-                        self.element_names.append(display_name)
-                        self.ar_lookup[ele.upper() or display_name.upper()] = {
-                            "ar_no": ar_no,
-                            "name": display_name,
-                            "element": ele or display_name,
-                        }
+                for channel in channel_keys(group.page_03_channel):
+                    label = str(channel["label"]).strip()
+                    if not label:
+                        continue
+                    display = f"{channel['ar_no']}  {label}"
+                    self.element_names.append(display)
+                    self.ar_lookup[channel["key"].upper()] = {
+                        "ar_no": str(channel["ar_no"]),
+                        "name": display,
+                        "element": channel["key"],
+                    }
 
         finally:
             session.close()

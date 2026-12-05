@@ -120,8 +120,8 @@ class MatrixCalculationUIDataflowTests(unittest.TestCase):
         from ui.regression.matrix_calculation_page import MatrixCalculationPage
 
         page = MatrixCalculationPage(object(), self.group_id, "STEEL")
-        self.assertEqual(page.target_combo.itemData(0), "FE")
-        self.assertEqual(page.target_combo.itemText(0), "Fe")
+        self.assertEqual(page.target_combo.itemData(0), "Fe")
+        self.assertEqual(page.target_combo.itemText(0), "1  Fe")
 
     def test_invalid_matrix_pair_data_is_reported_as_calculation_failure(self):
         from ui.regression.matrix_calculation_page import MatrixCalculationPage

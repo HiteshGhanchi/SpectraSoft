@@ -84,9 +84,9 @@ class CorrectionEngineTests(unittest.TestCase):
         )
 
         result = engine.apply_matrix({"Fe": 10.0, "C": 3.0, "Si": 1.0})
-        self.assertAlmostEqual(result["Fe"], 16.0 * 1.1)
+        self.assertAlmostEqual(result["Fe"], 10.0 * 1.1 + 6.0)  # manual 5.9
 
-    def test_multiple_normalized_rows_apply_l_before_d_using_original_values(self):
+    def test_multiple_normalized_rows_follow_manual_equation_using_original_values(self):
         engine = CorrectionEngine(
             {
                 "page_06_active_corrections": [
@@ -98,8 +98,21 @@ class CorrectionEngineTests(unittest.TestCase):
 
         self.assertAlmostEqual(
             engine.apply_matrix({"Fe": 10.0, "C": 2.0, "Si": 3.0})["Fe"],
-            12.0 * 1.3,
+            10.0 * 1.3 + 2.0,  # C = C0 (1 + d Cj) + l Cj
         )
+
+    def test_channel_skip_rows_apply_to_the_merged_name_once(self):
+        engine = CorrectionEngine(
+            {
+                "page_06_matrix": {
+                    "corrections": [
+                        {"target_element": "MN#4", "interfering_element": "C", "type": "L", "coeff": 1.0},
+                        {"target_element": "MN#5", "interfering_element": "C", "type": "L", "coeff": 5.0},
+                    ]
+                },
+            }
+        )
+        self.assertEqual(engine.apply_matrix({"MN": 10.0, "C": 2.0})["MN"], 12.0)
 
     def test_retired_normalized_key_suppresses_matching_legacy_row(self):
         engine = CorrectionEngine(

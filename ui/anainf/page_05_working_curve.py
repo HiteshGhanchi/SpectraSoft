@@ -103,6 +103,11 @@ def restyle_working_curve_page(page) -> None:
     )
 
     style_table(page.table)
+    page.table.setEditTriggers(
+        QAbstractItemView.EditTrigger.DoubleClicked
+        | QAbstractItemView.EditTrigger.SelectedClicked
+        | QAbstractItemView.EditTrigger.EditKeyPressed
+    )
     page.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
     page.table.verticalHeader().setDefaultSectionSize(30)
     header = page.table.horizontalHeader()

@@ -49,8 +49,13 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 import math
 
+from core.analysis.channel_identity import channel_keys
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
+from ui.analysis.job_page_style import (
+    SECONDARY_BUTTON, PRIMARY, _filled_button, style_table,
+)
+from ui.theme import COLORS
 from core.persistence.matrix_correction_repository import (
     activate_matrix_correction,
     get_active_matrix_corrections,
@@ -58,6 +63,69 @@ from core.persistence.matrix_correction_repository import (
     retire_matrix_correction,
     update_active_matrix_coefficient,
 )
+
+
+def restyle_matrix_page(page) -> None:
+    """Give Page 6 the application's look (same as Pages 4 and 5)."""
+    page.setStyleSheet("")
+    palette = page.palette()
+    palette.setColor(page.backgroundRole(), Qt.GlobalColor.white)
+    page.setPalette(palette)
+
+    page._title_bar.setFixedHeight(40)
+    page._title_bar.setContentsMargins(14, 0, 0, 0)
+    page._title_bar.setStyleSheet(
+        f"background:{COLORS['shell']};color:{COLORS['shell_text']};"
+        "font-size:12pt;font-weight:700;"
+    )
+    page._outer.setFrameShape(QFrame.Shape.NoFrame)
+    page._outer.setStyleSheet(f"background:{COLORS['canvas']};")
+    page._outer.layout().setContentsMargins(18, 14, 18, 10)
+    page._outer.layout().setSpacing(10)
+    page._page_title.setFixedHeight(30)
+    page._page_title.setStyleSheet(
+        f"QLabel{{background:transparent;color:{COLORS['shell']};"
+        "font-size:11pt;font-weight:700;border:none;}"
+    )
+    page._note.setFixedHeight(56)
+    page._note.setStyleSheet(
+        f"QLabel{{background:{COLORS['blue_soft']};color:{COLORS['shell']};"
+        f"border:1px solid {COLORS['border']};border-radius:6px;"
+        "padding:8px 12px;font-size:10pt;}}"
+    )
+    page._versions_title.setStyleSheet(
+        f"color:{COLORS['muted']};font-size:9pt;font-weight:700;background:transparent;"
+    )
+    page._info_label.setStyleSheet(
+        f"color:{COLORS['muted']};font-size:9pt;background:transparent;border:none;"
+    )
+    style_table(page.table)
+    page.table.setEditTriggers(
+        QAbstractItemView.EditTrigger.DoubleClicked
+        | QAbstractItemView.EditTrigger.SelectedClicked
+        | QAbstractItemView.EditTrigger.EditKeyPressed
+    )
+    page.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+    page.table.verticalHeader().setDefaultSectionSize(30)
+    header = page.table.horizontalHeader()
+    for col in range(len(page.HEADERS)):
+        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+    style_table(page.version_table)
+    page.version_table.verticalHeader().setDefaultSectionSize(28)
+    page.version_table.horizontalHeader().setSectionResizeMode(
+        QHeaderView.ResizeMode.Stretch
+    )
+    page._btn_bar.setStyleSheet("background:transparent;")
+    page._btn_bar.layout().setContentsMargins(18, 4, 18, 12)
+    page._btn_bar.layout().setSpacing(8)
+    for button in page.findChildren(QPushButton):
+        button.setProperty("keepStyle", True)
+        button.setFixedHeight(32)
+        button.setMinimumWidth(96)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet(
+            _filled_button(*PRIMARY) if button.text() == "OK" else SECONDARY_BUTTON
+        )
 
 
 class CorrectionPage(QWidget):
@@ -117,7 +185,7 @@ class CorrectionPage(QWidget):
         root.setSpacing(0)
 
         # Title Bar
-        bar = QLabel(f"Matrix Correction Coefficients - {self.group_name}")
+        bar = self._title_bar = QLabel(f"Matrix Correction Coefficients - {self.group_name}")
         bar.setFixedHeight(24)
         bar.setContentsMargins(12, 0, 0, 0)
         bar.setAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -129,7 +197,7 @@ class CorrectionPage(QWidget):
         root.addWidget(bar)
 
         # Outer Frame
-        outer = QFrame()
+        outer = self._outer = QFrame()
         outer.setFrameShape(QFrame.Shape.Box)
         outer.setFrameShadow(QFrame.Shadow.Sunken)
         outer.setLineWidth(2)
@@ -141,7 +209,7 @@ class CorrectionPage(QWidget):
         outer_layout.setSpacing(8)
 
         # Page Title
-        title = QLabel("MATRIX ELEMENT CORRECTION COEFFICIENTS")
+        title = self._page_title = QLabel("MATRIX ELEMENT CORRECTION COEFFICIENTS")
         title.setFixedHeight(24)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet(
@@ -156,9 +224,10 @@ class CorrectionPage(QWidget):
         outer_layout.addWidget(title)
 
         # Help note
-        note = QLabel(
-            "Register inter-element corrections. D/L may be blank, D, or L. "
-            "D = multiplicative matrix correction; L = additive overlap correction. "
+        note = self._note = QLabel(
+            "Register the interfering elements of each element by AR-No. "
+            "L = overlapping correction (C = C0 + l x Cj); "
+            "D = absorption/excitation correction (C = C0 x (1 + d x Cj)). "
             "Rows with blank AR-No. fields are ignored."
         )
         note.setFixedHeight(42)
@@ -235,7 +304,7 @@ class CorrectionPage(QWidget):
 
         outer_layout.addWidget(self.table, stretch=1)
 
-        versions_title = QLabel("MATRIX CORRECTION VERSIONS")
+        versions_title = self._versions_title = QLabel("MATRIX CORRECTION VERSIONS")
         versions_title.setStyleSheet("font:bold 9pt Arial;color:black;background:#d4d0c8;")
         outer_layout.addWidget(versions_title)
 
@@ -285,7 +354,7 @@ class CorrectionPage(QWidget):
 
         ctrl_layout.addStretch()
 
-        info_lbl = QLabel(
+        info_lbl = self._info_label = QLabel(
             "No correction is applied when this table is empty or coefficients are 0.000000."
         )
         info_lbl.setStyleSheet(
@@ -301,7 +370,7 @@ class CorrectionPage(QWidget):
         outer_layout.addLayout(ctrl_layout)
 
         # Bottom Navigation
-        btn_bar = QWidget()
+        btn_bar = self._btn_bar = QWidget()
         btn_bar.setAutoFillBackground(True)
         btn_bar.setStyleSheet("background:#d4d0c8;")
 
@@ -328,6 +397,7 @@ class CorrectionPage(QWidget):
         nav.addWidget(cancel_btn)
 
         root.addWidget(btn_bar)
+        restyle_matrix_page(self)
 
     # =========================================================================
     # Styles
@@ -369,21 +439,13 @@ class CorrectionPage(QWidget):
             if not isinstance(group.page_03_channel, list):
                 return
 
-            for idx, entry in enumerate(group.page_03_channel):
-                ar_no = str(idx + 1)
-
-                name = str(entry.get("name", "")).strip()
-                ele = str(entry.get("ele", "")).strip()
-                itg = str(entry.get("itg", "")).strip()
-
-                display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                if not display_name:
+            for channel in channel_keys(group.page_03_channel):
+                label = str(channel["label"]).strip()
+                if not label:
                     continue
-
-                self._ar_lookup[ar_no] = {
-                    "name": display_name,
-                    "element": ele or display_name,
+                self._ar_lookup[str(channel["ar_no"])] = {
+                    "name": label,
+                    "element": channel["key"],
                 }
 
         finally:
@@ -761,12 +823,12 @@ class CorrectionPage(QWidget):
 
             if not target_element:
                 raise ValueError(
-                    f"Row {row + 1}: Target AR-No. {target_ar} is not found in Page 3."
+                    f"Row {row + 1}: Target AR-No. {target_ar} is not an analytical row of Page 3."
                 )
 
             if not interfering_element:
                 raise ValueError(
-                    f"Row {row + 1}: Interfering AR-No. {interf_ar} is not found in Page 3."
+                    f"Row {row + 1}: Interfering AR-No. {interf_ar} is not an analytical row of Page 3."
                 )
 
             coeff = self._to_float(coeff_text, 0.0)

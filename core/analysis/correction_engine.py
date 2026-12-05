@@ -347,6 +347,10 @@ class CorrectionEngine:
 
         D = multiplicative / matrix correction:
             C = C0 * (1 + Σ(dj * Cj))
+
+        Both together (manual 5.9): C = C0 (1 + Σ dj Cj) + Σ lj Cj.
+        A row filed for one section of a channel skip ("NAME#AR") applies to
+        the merged channel NAME; the first row of a pair wins.
         """
 
         corrections = self._get_page6_corrections()
@@ -361,15 +365,26 @@ class CorrectionEngine:
         grouped = {}
 
         for row in corrections:
-            target = self._canonical_key(
+            target = self._canonical_key(self._strip_ar(
                 row.get("target_element")
                 or row.get("target_name")
                 or ""
-            )
+            ))
 
             if not target:
                 continue
 
+            seen = {
+                (self._strip_ar(r.get("interfering_element") or r.get("interfering_name")),
+                 str(r.get("type", "")).strip().upper())
+                for r in grouped.get(target, [])
+            }
+            this = (
+                self._strip_ar(row.get("interfering_element") or row.get("interfering_name")),
+                str(row.get("type", "")).strip().upper(),
+            )
+            if this in seen:
+                continue
             grouped.setdefault(target, []).append(row)
 
         # Apply corrections
@@ -390,11 +405,11 @@ class CorrectionEngine:
                 corr_type = str(row.get("type", "")).strip().upper()
                 coeff = self._to_float(row.get("coeff", 0.0), 0.0)
 
-                interfering_key = self._canonical_key(
+                interfering_key = self._canonical_key(self._strip_ar(
                     row.get("interfering_element")
                     or row.get("interfering_name")
                     or ""
-                )
+                ))
 
                 if not interfering_key:
                     continue
@@ -407,11 +422,8 @@ class CorrectionEngine:
                 elif corr_type == "D":
                     d_sum += coeff * interfering_value
 
-            # Apply L correction first, then D correction
-            after_l = base_value + l_sum
-            after_d = after_l * (1.0 + d_sum)
-
-            corrected[elem_name] = after_d
+            # Manual 5.9: C = C0 (1 + sum dj Cj) + sum lj Cj
+            corrected[elem_name] = base_value * (1.0 + d_sum) + l_sum
 
         return corrected
 
@@ -768,6 +780,11 @@ class CorrectionEngine:
 
     def _key(self, value) -> str:
         return str(value or "").strip().upper()
+
+    @staticmethod
+    def _strip_ar(value) -> str:
+        """"MN#4" -> "MN": the merged channel-skip channel carries the NAME."""
+        return str(value or "").split("#", 1)[0].strip()
 
     def _canonical_key(self, value) -> str:
         key = self._key(value)

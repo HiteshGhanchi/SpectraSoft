@@ -204,3 +204,25 @@ asks the question in plain words.
 1. Is the low-content curve the one tested against POINT?
 2. Should POINT be entered on the "+" row, the high row, or both?
 3. Is a content exactly equal to POINT on the low or the high curve?
+
+---
+
+## Q10. Matrix correction on a channel skip, and the order of D and L
+
+**Where:** Page 6 (manual 5.9, Note 1) and the content analysis.
+
+**What the manual says**
+- The equation is C = C0 (1 + sum dj Cj) + sum lj Cj.
+- On a channel skip the coefficient is calculated separately on each section of the
+  working curve. The manual does not say which section's coefficient applies to the one
+  merged result.
+
+**What the software does now**
+- It follows the equation above (D acts on C0, L is added afterwards).
+- Each section of a channel skip is registered under its own AR-No. The analysis merges
+  the two sections into one content first, then applies the first section's coefficient.
+
+**Questions**
+1. Should the correction be applied to each section before the merge (low section with its
+   own coefficient, high section with its own)?
+2. When both D and L are registered for one element, is the equation above exactly the order used?
