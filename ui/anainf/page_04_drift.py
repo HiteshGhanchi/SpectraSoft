@@ -56,38 +56,47 @@ def number_is_valid(text) -> bool:
 def merge_drift_rows(saved_rows: list, fresh_rows: list) -> list:
     """Page 4 rows for the channels Page 3 lists now, keeping what was entered.
 
-    fresh_rows come from Page 3 (AR-No., NAME and neutral defaults). Saved
-    entries are matched by channel (ITG) number, so adding, removing, renaming
-    or reordering channels on Page 3 never moves a drift value onto another
-    channel. Rows saved before the ITG was stored are matched by NAME instead.
-    A channel listed twice (channel skip) takes its saved rows in order.
+    fresh_rows come from Page 3 (AR-No., NAME and neutral defaults). The AR
+    number identifies a row (manual 5.5, notes 1 and 2: even a repeated ITG is
+    told apart by its AR number), so channels that share a NAME or an ITG
+    (channel skip) keep their own drift values. The ITG saved with a row is a
+    safety check: if AR n now holds a different channel than when it was saved
+    (Page 3 was edited), the old values do not fit it, so the row returns to its
+    defaults and is marked ``reset``. Rows saved before AR numbers were stored
+    are matched by NAME, in order.
     """
     if not fresh_rows:
         return [dict(row) for row in saved_rows or []]
 
-    by_itg: dict[str, list] = {}
+    by_ar: dict[str, dict] = {}
     by_name: dict[str, list] = {}
     for row in saved_rows or []:
-        itg = str(row.get("itg", "")).strip()
-        if itg:
-            by_itg.setdefault(itg, []).append(row)
+        ar = str(row.get("ar_no", "")).strip()
+        if ar:
+            by_ar[ar] = row
         else:
-            by_name.setdefault(str(row.get("name", "")).strip(), []).append(row)
+            by_name.setdefault(str(row.get("name", "")).strip().upper(), []).append(row)
 
     merged = []
     for fresh in fresh_rows:
-        itg = str(fresh.get("itg", "")).strip()
-        name = str(fresh.get("name", "")).strip()
-        candidates = by_itg.get(itg) or by_name.get(name) or []
-        saved = candidates.pop(0) if candidates else None
-
         if fresh.get("h_sample") == "*":
             # Internal standard: the manual fixes these values (5.7 note).
             merged.append(dict(fresh))
             continue
 
         row = dict(fresh)
+        saved = by_ar.get(str(fresh.get("ar_no", "")).strip())
+        if saved is None:
+            candidates = by_name.get(str(fresh.get("name", "")).strip().upper()) or []
+            saved = candidates.pop(0) if candidates else None
+
         if saved is not None:
+            saved_itg = str(saved.get("itg", "")).strip()
+            fresh_itg = str(fresh.get("itg", "")).strip()
+            if saved_itg and fresh_itg and saved_itg != fresh_itg:
+                row["reset"] = True
+                merged.append(row)
+                continue
             for key in USER_ROW_KEYS:
                 row[key] = saved.get(key, fresh[key])
         for key in ("h_sample", "l_sample", "k_sample"):
@@ -688,9 +697,9 @@ class DriftCorrectionPage(QWidget):
                 data = g.page_04_drift
 
                 if isinstance(data, dict) and isinstance(data.get("rows"), list):
-                    self._populate_table(
-                        merge_drift_rows(data["rows"], self._rows_from_page3())
-                    )
+                    merged = merge_drift_rows(data["rows"], self._rows_from_page3())
+                    self._populate_table(merged)
+                    self._notify_resets(merged)
                     return
 
         finally:
@@ -784,6 +793,20 @@ class DriftCorrectionPage(QWidget):
 
     def _on_print(self):
         self._show_msg("Print", "Print coming soon.")
+
+    def _notify_resets(self, rows: list):
+        reset = [row for row in rows if row.get("reset")]
+        if not reset:
+            return
+        listing = ", ".join(f"AR-No. {r.get('ar_no')} ({r.get('name')})" for r in reset)
+        self._show_msg(
+            "Drift Correction",
+            "Page 3 was changed for these channels after their drift values were saved, "
+            "so they were reset to the defaults:"
+            + chr(10) + listing + chr(10) + chr(10)
+            + "Enter the sample names and targets again, then click OK.",
+            QMessageBox.Icon.Warning,
+        )
 
     def _save_before_job(self) -> bool:
         """The jobs read the saved page, so save what is typed before opening one."""
