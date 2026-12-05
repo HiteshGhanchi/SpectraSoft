@@ -160,3 +160,22 @@ asks the question in plain words.
 **Question**
 - Is k = K target / (alpha x I + beta) the right 1-point formula, with alpha and beta taken
   from Page 4 (alpha 1 and beta 0 when they were never calibrated)?
+
+---
+
+## Q8. Is 100% correction (Y/N) meant to be on by default for every element?
+
+**Where:** Page 5, Working Curve Coefficients, Y/N column (manual 5.8).
+
+**What the manual says**
+- Y/N says whether an element needs 100% correction: Y yes, N no, I internal standard.
+- The manual says to use 100% correction when the internal standard varies by more than 5%.
+- Its example screen shows Y for every element except the internal standard.
+
+**What the software does now**
+- New rows start at Y (and I for the internal standard).
+
+**Questions**
+1. Is Y the right default, or should rows start blank or N until the lab decides?
+2. When should the software apply 100% correction in an analysis? It is not applied
+   anywhere yet.

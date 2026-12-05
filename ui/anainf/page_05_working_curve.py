@@ -57,6 +57,82 @@ from core.persistence.working_curve_repository import (
 )
 
 
+CURVE_KEYS = ("a", "b", "c", "d", "yn", "norm", "skip", "point")
+
+
+def merge_curve_rows(saved_rows: list, fresh_rows: list) -> list:
+    """Give each Page 3 channel its own saved working-curve row.
+
+    A channel is recognised by its ITG number, in order when an ITG repeats, so
+    two channels that share a NAME (channel skip) keep separate coefficients and
+    the coefficients stay with their channel when Page 3 rows are moved. Rows
+    saved before ITG was stored are matched by NAME, in order.
+    An internal-standard row is fixed by the manual (a=0, b=0, c=1, d=0, Y/N=I).
+    """
+    by_itg, by_name = {}, {}
+    for row in saved_rows or []:
+        itg = str(row.get("itg", "")).strip()
+        if itg:
+            by_itg.setdefault(itg, []).append(row)
+        else:
+            key = str(row.get("name") or row.get("element") or row.get("ele") or "")
+            by_name.setdefault(key.strip().upper(), []).append(row)
+
+    merged = []
+    for fresh in fresh_rows:
+        if fresh.get("internal"):
+            merged.append(dict(fresh))
+            continue
+        itg = str(fresh.get("itg", "")).strip()
+        name = str(fresh.get("name") or fresh.get("element") or "").strip().upper()
+        candidates = by_itg.get(itg) or by_name.get(name) or []
+        saved = candidates.pop(0) if candidates else None
+
+        row = dict(fresh)
+        if saved is not None:
+            for key in CURVE_KEYS:
+                if key in saved:
+                    row[key] = saved[key]
+            # Older saves kept the skip point in "skip".
+            if "point" not in saved:
+                try:
+                    float(str(saved.get("skip", "")).strip())
+                    row["point"] = saved.get("skip")
+                    row["skip"] = ""
+                except (TypeError, ValueError):
+                    pass
+        merged.append(row)
+    return merged
+
+
+def skip_rule_problems(rows: list) -> list:
+    """Manual 5.8 channel-skip rules. rows: dicts with name, yn, skip, ar_no."""
+    problems = []
+    for index, row in enumerate(rows):
+        if str(row.get("skip", "")).strip() != "+":
+            continue
+        ar = row.get("ar_no", index + 1)
+        nxt = rows[index + 1] if index + 1 < len(rows) else None
+        name = str(row.get("name", "")).strip().upper()
+        if nxt is None or str(nxt.get("name", "")).strip().upper() != name:
+            problems.append(
+                f"AR-No. {ar}: the row after a '+' (low content) must be the high-content "
+                "row with exactly the same name."
+            )
+            continue
+        for item in (row, nxt):
+            if str(item.get("yn", "")).strip().upper() != "Y":
+                problems.append(
+                    f"AR-No. {item.get('ar_no', '?')}: set Y/N to Y for both the low and "
+                    "the high content row of a channel skip."
+                )
+        if str(nxt.get("skip", "")).strip() == "+":
+            problems.append(
+                f"AR-No. {nxt.get('ar_no', '?')}: only the low-content row carries '+'."
+            )
+    return problems
+
+
 class WorkingCurvePage(QWidget):
 
     COL_ELE = 0
@@ -88,6 +164,9 @@ class WorkingCurvePage(QWidget):
         self.group_id = group_id
         self.group_name = group_name
         self._updating_table = False
+        self._row_itgs = []
+        self._row_ar = []
+        self._row_internal = []
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -401,8 +480,6 @@ class WorkingCurvePage(QWidget):
                 return []
 
             page3_rows = group.page_03_channel
-            page4 = group.page_04_drift or {}
-
             referenced_itgs = set()
 
             for entry in page3_rows:
@@ -413,15 +490,6 @@ class WorkingCurvePage(QWidget):
 
                 if ise_ref > 0:
                     referenced_itgs.add(str(ise_ref))
-
-            page4_lookup = {}
-
-            if isinstance(page4, dict) and isinstance(page4.get("rows"), list):
-                for row in page4["rows"]:
-                    key = str(row.get("name", "")).strip().upper()
-
-                    if key:
-                        page4_lookup[key] = row
 
             rows = []
 
@@ -444,20 +512,12 @@ class WorkingCurvePage(QWidget):
                     itg in referenced_itgs and own_ise_ref == 0
                 )
 
-                page4_row = page4_lookup.get(display_key.upper())
-
-                if page4_row:
-                    h_sample = str(page4_row.get("h_sample", "")).strip()
-                    l_sample = str(page4_row.get("l_sample", "")).strip()
-                    k_sample = str(page4_row.get("k_sample", "")).strip()
-
-                    if h_sample == "*" and l_sample == "*" and k_sample == "*":
-                        is_internal_standard = True
-
                 yn_default = "I" if is_internal_standard else "Y"
 
                 rows.append({
                     "ar_no": str(idx + 1),
+                    "itg": itg,
+                    "internal": is_internal_standard,
                     "element": display_key,
                     "ele": ele or display_key,
                     "name": name or display_key,
@@ -488,6 +548,9 @@ class WorkingCurvePage(QWidget):
         self._updating_table = True
 
         self.table.setRowCount(len(rows))
+        self._row_itgs = [str(row.get("itg", "")) for row in rows]
+        self._row_ar = [str(row.get("ar_no", i + 1)) for i, row in enumerate(rows)]
+        self._row_internal = [bool(row.get("internal")) for row in rows]
 
         for row_idx, row_data in enumerate(rows):
             self._set_text_cell(
@@ -550,9 +613,21 @@ class WorkingCurvePage(QWidget):
                 self._normalize_float_text(row_data.get("point", ""), "0.00000", 5)
             )
 
+        self._lock_internal_standard_rows()
         self.table.resizeRowsToContents()
 
         self._updating_table = False
+
+    def _lock_internal_standard_rows(self):
+        """Manual 5.8 note 1: the internal standard is fixed (0, 0, 1, 0, I)."""
+        for row_idx, internal in enumerate(self._row_internal):
+            if not internal:
+                continue
+            for col in range(self.COL_A, self.COL_POINT + 1):
+                item = self.table.item(row_idx, col)
+                if item is not None:
+                    item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
+                    item.setBackground(Qt.GlobalColor.lightGray)
 
     def _set_text_cell(self, row: int, col: int, text: str, editable: bool = True):
         item = QTableWidgetItem(str(text))
@@ -585,7 +660,7 @@ class WorkingCurvePage(QWidget):
                     saved_rows = data["coefficients"]
 
                     page3_rows = self._rows_from_page3()
-                    merged_rows = self._merge_page3_with_saved(page3_rows, saved_rows)
+                    merged_rows = merge_curve_rows(saved_rows, page3_rows)
 
                     self._populate_table(merged_rows)
                     self._load_curve_versions()
@@ -647,62 +722,6 @@ class WorkingCurvePage(QWidget):
             session.close()
         self._load_curve_versions()
 
-    def _merge_page3_with_saved(self, page3_rows: list, saved_rows: list) -> list:
-        saved_lookup = {}
-
-        for row in saved_rows:
-            element = str(row.get("element", "")).strip()
-            ele = str(row.get("ele", "")).strip()
-            name = str(row.get("name", "")).strip()
-
-            if element:
-                saved_lookup[element.upper()] = row
-
-            if name:
-                saved_lookup[name.upper()] = row
-
-            if ele:
-                saved_lookup[ele.upper()] = row
-
-        merged = []
-
-        for row in page3_rows:
-            element_key = str(row.get("element", "")).strip().upper()
-            ele_key = str(row.get("ele", "")).strip().upper()
-            name_key = str(row.get("name", "")).strip().upper()
-
-            saved = (
-                saved_lookup.get(element_key) or
-                saved_lookup.get(name_key) or
-                saved_lookup.get(ele_key)
-            )
-
-            if saved:
-                merged_row = dict(row)
-
-                for key in ["a", "b", "c", "d", "yn", "norm", "skip", "point"]:
-                    if key in saved:
-                        merged_row[key] = saved.get(key)
-
-                # Backward compatibility:
-                # old page stored only "skip" as numeric threshold.
-                # If "point" is missing and old skip looks numeric, move it to point.
-                if "point" not in saved:
-                    old_skip = saved.get("skip", "")
-
-                    try:
-                        float(str(old_skip).strip())
-                        merged_row["point"] = old_skip
-                        merged_row["skip"] = ""
-                    except (TypeError, ValueError):
-                        pass
-
-                merged.append(merged_row)
-            else:
-                merged.append(row)
-
-        return merged
-
     def _collect(self) -> dict:
         coefficients = []
 
@@ -726,6 +745,8 @@ class WorkingCurvePage(QWidget):
                 skip = ""
 
             coefficients.append({
+                "itg": self._row_itgs[row] if row < len(self._row_itgs) else "",
+                "ar_no": self._row_ar[row] if row < len(self._row_ar) else str(row + 1),
                 "element": element_key,
                 "ele": ele,
                 "name": name,
@@ -754,7 +775,17 @@ class WorkingCurvePage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group:
+                counts = {}
                 for row in new_data.get("coefficients", []):
+                    key = str(row.get("name") or row.get("element") or "").strip().upper()
+                    counts[key] = counts.get(key, 0) + 1
+                for row in new_data.get("coefficients", []):
+                    key = str(row.get("name") or row.get("element") or "").strip().upper()
+                    if counts.get(key, 0) > 1:
+                        # The regression store is keyed by element name, so a name
+                        # shared by two channels (channel skip) cannot be synced
+                        # without one overwriting the other. Page 5 keeps both.
+                        continue
                     update_active_curve_coefficients(
                         session,
                         self.group_id,
@@ -889,7 +920,7 @@ class WorkingCurvePage(QWidget):
             return
 
         page3_rows = self._rows_from_page3()
-        merged_rows = self._merge_page3_with_saved(page3_rows, backup)
+        merged_rows = merge_curve_rows(backup, page3_rows)
         self._populate_table(merged_rows)
 
         self._show_msg(
@@ -898,11 +929,49 @@ class WorkingCurvePage(QWidget):
             "Click OK to save them."
         )
 
+    def _validate(self) -> bool:
+        problems = []
+        for row in range(self.table.rowCount()):
+            ar = self._row_ar[row] if row < len(self._row_ar) else str(row + 1)
+            for col, title in (
+                (self.COL_A, "a"), (self.COL_B, "b"), (self.COL_C, "c"),
+                (self.COL_D, "d"), (self.COL_POINT, "POINT"),
+            ):
+                text = self._cell_text(row, col)
+                if text:
+                    try:
+                        float(text)
+                    except ValueError:
+                        problems.append(f"AR-No. {ar}: {title} must be a number.")
+        rows = [
+            {
+                "ar_no": self._row_ar[r] if r < len(self._row_ar) else str(r + 1),
+                "name": self._cell_text(r, self.COL_NAME),
+                "yn": self._cell_text(r, self.COL_YN),
+                "skip": self._cell_text(r, self.COL_SKIP),
+            }
+            for r in range(self.table.rowCount())
+        ]
+        problems += skip_rule_problems(rows)
+        if not problems:
+            return True
+        more = f"\n... and {len(problems) - 10} more" if len(problems) > 10 else ""
+        self._show_msg(
+            "Working Curve",
+            "Please correct these before saving:\n" + "\n".join(problems[:10]) + more,
+            QMessageBox.Icon.Warning,
+        )
+        return False
+
     def _on_ok(self):
+        if not self._validate():
+            return
         self._save()
         self._show_msg("Saved", "Working curve data saved successfully.")
 
     def _on_next(self):
+        if not self._validate():
+            return
         self._save()
 
         try:
@@ -920,6 +989,8 @@ class WorkingCurvePage(QWidget):
             self._show_msg("Next Page", "Page 6 is not built yet.")
 
     def _on_pre(self):
+        if not self._validate():
+            return
         self._save()
 
         try:
