@@ -31,6 +31,7 @@ from PyQt6.QtCore import Qt
 
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
+from ui.theme import primary_button_style
 
 
 USER_ROW_KEYS = (
@@ -276,7 +277,10 @@ class DriftCorrectionPage(QWidget):
             ("Job 2: Calculate k", self._open_job2),
         ]:
             button = QPushButton(text)
-            button.setStyleSheet(self._button_style())
+            # All three drift jobs share the same green; the theme would
+            # otherwise colour them by the words in their labels.
+            button.setStyleSheet(primary_button_style())
+            button.setProperty("keepStyle", True)
             button.clicked.connect(slot)
             operation_bar.addWidget(button)
 

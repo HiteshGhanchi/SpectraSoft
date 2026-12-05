@@ -3,15 +3,21 @@ SpectraSoft — Job 8: INT.2 for Target
 
 This page captures drift target intensities for Page 4.
 
-Workflow:
-1. User enters a sample name.
-2. User presses Start one or more times to collect N burns.
-3. The table shows Element | AVE | N=1 | N=2 | ...
-4. User presses Cal / File.
-5. The AVE values are written into Page 4:
+Workflow (manual 9.6):
+1. User picks a sample name registered in H, L or K on Page 4 (and, if wanted,
+   an Index).
+2. User presses Start once per burn; N burns are collected (N is set on this
+   page, standing in for the manual's Mode O).
+3. The table shows only the elements that use this sample, as
+   Element | AVE | N=1 | N=2 | ...
+4. After the Nth burn "File Completed" is shown and the AVE values are filed
+   into Page 4 by AR number:
    - If Page 4 H sample name matches current sample name -> H Target
    - If Page 4 L sample name matches current sample name -> L Target
    - If Page 4 K sample name matches current sample name -> K Target
+5. Measuring the same sample again replaces the filed values (manual note 2).
+6. An element name turns blue once its H and L targets are filed, and red once
+   H, L and K are all filed (manual note 3).
 
 Important:
 - Target values filed into Page 4 are processed intensities, not raw ADC.
@@ -24,18 +30,30 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QFrame, QMessageBox,
     QProgressBar, QTableWidget, QTableWidgetItem, QComboBox,
-    QAbstractItemView, QFileDialog
+    QAbstractItemView, QFileDialog, QSpinBox, QLineEdit
 )
 from PyQt6.QtCore import Qt, QTimer, QDate
-from PyQt6.QtGui import QTextDocument, QPageLayout
+from PyQt6.QtGui import QTextDocument, QPageLayout, QColor
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from core.analysis.drift_service import file_target_values
+from core.analysis.channel_identity import (
+    channel_display_name,
+    normalized_channel_rows,
+)
+from core.analysis.drift_service import (
+    file_target_values_by_ar,
+    rows_matching_sample,
+    target_fill_state,
+)
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 
 import csv
+
+# Manual 9.3: the number of analyses N can be set up to 21.
+MAX_BURNS = 21
+FILL_COLORS = {"blue": "#1a5fb4", "red": "#c01c28"}
 
 
 class Job8RunPage(QWidget):
@@ -51,7 +69,8 @@ class Job8RunPage(QWidget):
 
         self.worker = None
         self.results = []
-        self.element_names = []
+        self.channels = []
+        self._filed = False
 
         self.an_count = 0
         self.tan_count = 0
@@ -234,10 +253,6 @@ class Job8RunPage(QWidget):
         self.btn_stop.clicked.connect(self._on_stop)
         self.btn_stop.setEnabled(False)
 
-        self.btn_cal = QPushButton("Cal / File")
-        self.btn_cal.setStyleSheet(btn_style)
-        self.btn_cal.clicked.connect(self._on_cal_file)
-
         self.btn_print = QPushButton("Print")
         self.btn_print.setStyleSheet(btn_style)
         self.btn_print.clicked.connect(self._on_print)
@@ -252,7 +267,6 @@ class Job8RunPage(QWidget):
 
         btn_layout.addWidget(self.btn_start)
         btn_layout.addWidget(self.btn_stop)
-        btn_layout.addWidget(self.btn_cal)
         btn_layout.addWidget(self.btn_print)
         btn_layout.addWidget(self.btn_export)
         btn_layout.addWidget(self.btn_reset)
@@ -313,7 +327,27 @@ class Job8RunPage(QWidget):
         for sample in sample_names:
             self.sample_name.addItem(sample, sample)
 
+        self.sample_name.currentIndexChanged.connect(self._on_sample_changed)
         row.addWidget(self.sample_name)
+
+        row.addSpacing(12)
+        n_label = QLabel("N:")
+        n_label.setStyleSheet("color:black;font:9pt Arial;")
+        row.addWidget(n_label)
+        self.n_spin = QSpinBox()
+        self.n_spin.setRange(1, MAX_BURNS)
+        self.n_spin.setValue(1)
+        self.n_spin.setToolTip("Number of burns to average before the targets are filed")
+        row.addWidget(self.n_spin)
+
+        row.addSpacing(12)
+        index_label = QLabel("Index:")
+        index_label.setStyleSheet("color:black;font:9pt Arial;")
+        row.addWidget(index_label)
+        self.index_edit = QLineEdit()
+        self.index_edit.setFixedWidth(140)
+        self.index_edit.setPlaceholderText("any characters")
+        row.addWidget(self.index_edit)
 
         row.addStretch()
         layout.addLayout(row)
@@ -397,25 +431,64 @@ class Job8RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for entry in group.page_03_channel:
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
-                    itg = str(entry.get("itg", "")).strip()
-
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                    if display_name:
-                        self.element_names.append(display_name)
+                for index, entry in enumerate(
+                    normalized_channel_rows(group.page_03_channel)
+                ):
+                    label = channel_display_name(entry, index)
+                    if label:
+                        self.channels.append(
+                            {"ar_no": int(entry["ar_no"]), "label": label}
+                        )
 
         finally:
             session.close()
+
+    def _page4_rows(self) -> list:
+        """Page 4 rows as saved now (fresh from the database)."""
+        session = get_session()
+
+        try:
+            group = session.get(AnalyticalGroup, self.group_id)
+            page4 = group.page_04_drift if group else None
+            if isinstance(page4, dict) and isinstance(page4.get("rows"), list):
+                return [dict(row) for row in page4["rows"]]
+            return []
+
+        finally:
+            session.close()
+
+    def _visible_channels(self, page4_rows: list) -> list:
+        """Manual 9.6 step 6: only the elements that use the selected sample."""
+        wanted = set()
+        for row in rows_matching_sample(page4_rows, self._current_sample_name()):
+            try:
+                wanted.add(int(str(row.get("ar_no", "")).strip()))
+            except ValueError:
+                continue
+        return [ch for ch in self.channels if ch["ar_no"] in wanted]
 
     # =========================================================================
     # Table
     # =========================================================================
 
+    def _table_data(self, channels: list):
+        """(headers, rows of text) for the given channels and the burns so far."""
+        averages = self._calculate_averages()
+        headers = ["Element", "AVE"] + [f"N={i + 1}" for i in range(len(self.results))]
+        rows = []
+        for channel in channels:
+            ar_no = channel["ar_no"]
+            row = [
+                channel["label"],
+                f"{averages[ar_no]:.5f}" if ar_no in averages else "",
+            ]
+            for burn in self.results:
+                row.append(f"{float(burn[ar_no]):.5f}" if ar_no in burn else "")
+            rows.append(row)
+        return headers, rows
+
     def _update_table(self):
-        if not self.element_names:
+        if not self.channels:
             self.table.setRowCount(0)
             self.table.setColumnCount(0)
             self.status_label.setText(
@@ -423,62 +496,84 @@ class Job8RunPage(QWidget):
             )
             return
 
-        num_burns = len(self.results)
-        num_cols = 2 + num_burns
+        page4_rows = self._page4_rows()
+        by_ar = {}
+        for page4_row in page4_rows:
+            try:
+                by_ar[int(str(page4_row.get("ar_no", "")).strip())] = page4_row
+            except ValueError:
+                continue
 
-        self.table.setRowCount(len(self.element_names))
-        self.table.setColumnCount(num_cols)
+        channels = self._visible_channels(page4_rows)
+        headers, rows = self._table_data(channels)
 
-        headers = ["Element", "AVE"]
-
-        for i in range(num_burns):
-            headers.append(f"N={i + 1}")
-
+        self.table.setRowCount(len(rows))
+        self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
+        for col in range(len(headers)):
+            self.table.setColumnWidth(col, 90)
 
-        self.table.setColumnWidth(0, 90)
-        self.table.setColumnWidth(1, 90)
-
-        for i in range(num_burns):
-            self.table.setColumnWidth(2 + i, 90)
-
-        averages = self._calculate_averages()
-
-        for row, elem in enumerate(self.element_names):
-            elem_item = QTableWidgetItem(elem)
-            elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row, 0, elem_item)
-
-            if elem in averages:
-                avg_item = QTableWidgetItem(f"{averages[elem]:.5f}")
-                avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 1, avg_item)
-
-            for burn_index, burn in enumerate(self.results):
-                val = burn.get(elem, 0.0)
-                val_item = QTableWidgetItem(f"{float(val):.5f}")
-                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 2 + burn_index, val_item)
+        for row_index, (channel, cells) in enumerate(zip(channels, rows)):
+            for col, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter if col == 0
+                    else Qt.AlignmentFlag.AlignRight
+                )
+                if col == 0:
+                    state = target_fill_state(by_ar.get(channel["ar_no"], {}))
+                    if state:
+                        item.setForeground(QColor(FILL_COLORS[state]))
+                        font = item.font()
+                        font.setBold(True)
+                        item.setFont(font)
+                self.table.setItem(row_index, col, item)
 
         self.table.resizeRowsToContents()
 
     def _calculate_averages(self) -> dict:
+        """Average of each channel over the burns so far, keyed by AR number."""
         averages = {}
 
-        for elem in self.element_names:
+        for channel in self.channels:
+            ar_no = channel["ar_no"]
             values = []
 
             for burn in self.results:
-                if elem in burn:
+                if ar_no in burn:
                     try:
-                        values.append(float(burn[elem]))
+                        values.append(float(burn[ar_no]))
                     except (TypeError, ValueError):
                         pass
 
             if values:
-                averages[elem] = sum(values) / len(values)
+                averages[ar_no] = sum(values) / len(values)
 
         return averages
+
+    def _burn_from_result(self, results: dict) -> dict:
+        """One burn as {AR number: intensity}."""
+        by_channel = results.get("channel_intensities")
+        if isinstance(by_channel, dict):
+            burn = {}
+            for key, value in by_channel.items():
+                if str(key).startswith("AR:"):
+                    try:
+                        burn[int(str(key)[3:])] = float(value)
+                    except ValueError:
+                        continue
+            if burn:
+                return burn
+
+        data = results.get("intensities") or results.get("raw_adc") or results
+        burn = {}
+        for channel in self.channels:
+            if channel["label"] in data:
+                try:
+                    burn[channel["ar_no"]] = float(data[channel["label"]])
+                except (TypeError, ValueError):
+                    continue
+        return burn
 
     def _update_footer_counts(self):
         self.an_label.setText(f"AN: {self.an_count}")
@@ -492,7 +587,7 @@ class Job8RunPage(QWidget):
         if self.worker and self.worker.isRunning():
             return
 
-        if not self.element_names:
+        if not self.channels:
             QMessageBox.warning(
                 self,
                 "No Elements",
@@ -519,11 +614,24 @@ class Job8RunPage(QWidget):
             )
             return
 
+        if self._filed:
+            # Manual 9.6 note 2: measuring the same sample again replaces
+            # the values filed from the previous set of burns.
+            self.results = []
+            self._filed = False
+            self.st_counter.setText("ST No.: \u2014")
+            self._update_table()
+
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.sample_name.setEnabled(False)
+        self.n_spin.setEnabled(False)
+        self.index_edit.setEnabled(False)
 
-        self.status_label.setText(f"Starting target measurement for {sample}...")
+        self.status_label.setText(
+            f"Starting burn {len(self.results) + 1} of {self.n_spin.value()} "
+            f"for {sample}..."
+        )
         self.progress_bar.setValue(0)
 
         self.worker = AnalysisWorker(
@@ -552,26 +660,35 @@ class Job8RunPage(QWidget):
         self.progress_bar.setValue(percent)
 
     def _on_result(self, results: dict):
-        if "intensities" in results:
-            data = results["intensities"]
-        elif "raw_adc" in results:
-            data = results["raw_adc"]
-        else:
-            data = results
-
         self.an_count += 1
         self.tan_count += 1
         self._update_footer_counts()
 
-        self.results.append(data)
+        self.results.append(self._burn_from_result(results))
 
         self.st_counter.setText(f"ST No.: {len(self.results)}")
         self._update_table()
-
-        self.status_label.setText(
-            f"Burn {len(self.results)} complete for sample {self._current_sample_name()}."
-        )
         self.progress_bar.setValue(100)
+
+        total = self.n_spin.value()
+        sample = self._current_sample_name()
+        if len(self.results) >= total:
+            self._file_to_page4()
+        else:
+            self.status_label.setText(
+                f"Burn {len(self.results)} of {total} complete for sample {sample}. "
+                "Move to a new spot and press Start."
+            )
+
+    def _on_sample_changed(self, _index):
+        """A different sample starts a fresh set of burns."""
+        if self.worker and self.worker.isRunning():
+            return
+        self.results = []
+        self._filed = False
+        self.st_counter.setText("ST No.: \u2014")
+        self._update_table()
+        self.status_label.setText("Ready. Press Start to measure the selected sample.")
 
     def _on_error(self, error_msg: str):
         QMessageBox.critical(self, "Analysis Error", error_msg)
@@ -602,8 +719,11 @@ class Job8RunPage(QWidget):
 
             if reply == QMessageBox.StandardButton.Yes:
                 self.results = []
-                self.st_counter.setText("ST No.: —")
+                self._filed = False
+                self.st_counter.setText("ST No.: \u2014")
                 self.sample_name.setEnabled(True)
+                self.n_spin.setEnabled(True)
+                self.index_edit.setEnabled(True)
                 self._update_table()
                 self.status_label.setText("Reset. Ready for new target sample.")
 
@@ -611,31 +731,11 @@ class Job8RunPage(QWidget):
     # Cal / File to Page 4
     # =========================================================================
 
-    def _on_cal_file(self):
+    def _file_to_page4(self):
+        """File the averages into Page 4 once the Nth burn is done."""
         sample = self._current_sample_name()
 
-        if not sample:
-            QMessageBox.warning(
-                self,
-                "Sample Required",
-                "Please select the sample name before filing targets."
-         )
-            return
-
-        if sample == "*":
-            QMessageBox.warning(
-                self,
-                "Invalid Sample",
-                "'*' is reserved for skipped/internal-standard rows and cannot be filed."
-            )
-            return
-
-        if not self.results:
-            QMessageBox.warning(
-                self,
-                "No Data",
-                "No burns are available. Run Start at least once before filing."
-            )
+        if not sample or sample == "*" or not self.results:
             return
 
         averages = self._calculate_averages()
@@ -659,6 +759,16 @@ class Job8RunPage(QWidget):
             )
             return
 
+        self._filed = True
+        self.sample_name.setEnabled(True)
+        self.n_spin.setEnabled(True)
+        self.index_edit.setEnabled(True)
+        self._update_table()
+
+        self.status_label.setText(
+            f"File Completed for sample {sample}. Updated {filed_count} target cells. "
+            "Select the next sample, or measure this one again to replace the values."
+        )
         QMessageBox.information(
             self,
             "File Completed",
@@ -667,15 +777,13 @@ class Job8RunPage(QWidget):
             f"Cells updated: {filed_count}"
         )
 
-        self.status_label.setText(
-            f"File completed for sample {sample}. Updated {filed_count} target cells."
-        )
-
     def _file_targets_to_page4(self, sample: str, averages: dict) -> int:
         """
         File current sample averages into Page 4.
 
         Match rule:
+        averages is keyed by AR number.
+
         - If row H equals sample -> update H Target
         - If row L equals sample -> update L Target
         - If row K equals sample -> update K Target
@@ -705,7 +813,7 @@ class Job8RunPage(QWidget):
 
             rows = page4["rows"]
 
-            updated = file_target_values(rows, sample, averages)
+            updated = file_target_values_by_ar(rows, sample, averages)
 
             group.page_04_drift = page4
             session.commit()
@@ -738,26 +846,15 @@ class Job8RunPage(QWidget):
         timestamp = QDate.currentDate().toString("dd-MM-yyyy")
         sample = self._current_sample_name() or "Unknown"
 
-        rows = []
-
-        if self.table.rowCount() > 0 and self.table.columnCount() > 0:
-            for row in range(self.table.rowCount()):
-                row_html = "<tr>"
-
-                for col in range(self.table.columnCount()):
-                    item = self.table.item(row, col)
-                    val = item.text() if item else ""
-                    row_html += f"<td>{val}</td>"
-
-                row_html += "</tr>"
-                rows.append(row_html)
-
-        header_html = ""
-
-        for i in range(self.table.columnCount()):
-            header_item = self.table.horizontalHeaderItem(i)
-            header_text = header_item.text() if header_item else ""
-            header_html += f"<th>{header_text}</th>"
+        # Manual 9.6 step 7: elements that are not registered for this sample
+        # are printed as well, so the report covers every channel.
+        headers, data_rows = self._table_data(self.channels)
+        rows = [
+            "<tr>" + "".join(f"<td>{val}</td>" for val in cells) + "</tr>"
+            for cells in data_rows
+        ]
+        header_html = "".join(f"<th>{text}</th>" for text in headers)
+        index_text = self.index_edit.text().strip() or "-"
 
         table_html = f"""
         <table border="1" cellpadding="5" cellspacing="0">
@@ -795,6 +892,10 @@ class Job8RunPage(QWidget):
                     <td><b>Job:</b> 8 / INT.2 for Target</td>
                     <td><b>Burns:</b> {len(self.results)}</td>
                 </tr>
+                <tr>
+                    <td><b>Index:</b> {index_text}</td>
+                    <td></td>
+                </tr>
             </table>
 
             {table_html}
@@ -829,22 +930,12 @@ class Job8RunPage(QWidget):
             with open(path, "w", newline="") as f:
                 writer = csv.writer(f)
 
-                headers = []
-
-                for col in range(self.table.columnCount()):
-                    header_item = self.table.horizontalHeaderItem(col)
-                    headers.append(header_item.text() if header_item else "")
+                headers, data_rows = self._table_data(self.channels)
 
                 writer.writerow(headers)
 
-                for row in range(self.table.rowCount()):
-                    row_data = []
-
-                    for col in range(self.table.columnCount()):
-                        item = self.table.item(row, col)
-                        row_data.append(item.text() if item else "")
-
-                    writer.writerow(row_data)
+                for cells in data_rows:
+                    writer.writerow(cells)
 
             QMessageBox.information(
                 self,

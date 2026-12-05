@@ -5,7 +5,10 @@ from core.analysis.drift_service import (
     calculate_alpha_beta,
     calculate_k,
     file_target_values,
+    file_target_values_by_ar,
     normalize_drift_row,
+    rows_matching_sample,
+    target_fill_state,
 )
 
 
@@ -58,6 +61,59 @@ class DriftServiceTests(unittest.TestCase):
     def test_k_rejects_zero_corrected_intensity(self):
         with self.assertRaises(ValueError):
             calculate_k(0.8, 0.0, 1.0, 0.0)
+
+
+class DriftTargetFilingByArTests(unittest.TestCase):
+    def _rows(self):
+        base = {"h_sample": "", "l_sample": "", "k_sample": "",
+                "h_target": "0.00000", "l_target": "0.00000", "k_target": "0.00000"}
+        return [
+            {**base, "ar_no": "1", "name": "FE", "h_sample": "*", "l_sample": "*", "k_sample": "*"},
+            {**base, "ar_no": "2", "name": "MN", "h_sample": "A"},
+            {**base, "ar_no": "3", "name": "MN", "h_sample": "A"},
+            {**base, "ar_no": "4", "name": "C", "l_sample": "A"},
+        ]
+
+    def test_channels_sharing_a_name_each_get_their_own_value(self):
+        rows = self._rows()
+
+        updated = file_target_values_by_ar(rows, "a", {2: 10.0, 3: 20.0, 4: 30.0})
+
+        self.assertEqual(updated, 3)
+        self.assertEqual(rows[1]["h_target"], "10.00000")
+        self.assertEqual(rows[2]["h_target"], "20.00000")
+        self.assertEqual(rows[3]["l_target"], "30.00000")
+        self.assertEqual(rows[3]["h_target"], "0.00000")
+
+    def test_star_rows_and_other_samples_are_not_touched(self):
+        rows = self._rows()
+
+        self.assertEqual(file_target_values_by_ar(rows, "B", {1: 5.0, 2: 6.0}), 0)
+        self.assertEqual(file_target_values_by_ar(rows, "*", {1: 5.0}), 0)
+        self.assertEqual(rows[0]["h_target"], "0.00000")
+
+    def test_rows_matching_sample(self):
+        rows = self._rows()
+
+        self.assertEqual([r["ar_no"] for r in rows_matching_sample(rows, "A")], ["2", "3", "4"])
+        self.assertEqual(rows_matching_sample(rows, ""), [])
+
+    def test_target_fill_state_follows_manual_colours(self):
+        row = {"h_sample": "A", "l_sample": "B", "k_sample": "C",
+               "h_target": "0.00000", "l_target": "0.00000", "k_target": "0.00000"}
+        self.assertEqual(target_fill_state(row), "")
+
+        row["h_target"] = "12.00000"
+        self.assertEqual(target_fill_state(row), "")
+        row["l_target"] = "8.00000"
+        self.assertEqual(target_fill_state(row), "blue")
+        row["k_target"] = "10.00000"
+        self.assertEqual(target_fill_state(row), "red")
+
+    def test_internal_standard_row_has_no_colour(self):
+        row = {"h_sample": "*", "l_sample": "*", "k_sample": "*",
+               "h_target": "1", "l_target": "1", "k_target": "1"}
+        self.assertEqual(target_fill_state(row), "")
 
 
 if __name__ == "__main__":

@@ -14,10 +14,15 @@ class DriftJobTableTests(unittest.TestCase):
     def test_job8_table_displays_element_average(self):
         from ui.analysis.analysis_run_job8 import Job8RunPage
 
+        from PyQt6.QtWidgets import QLabel, QTableWidget
+
         page = Job8RunPage.__new__(Job8RunPage)
-        page.element_names = ["Fe"]
-        page.results = [{"Fe": 0.75}]
-        page.table = __import__("PyQt6.QtWidgets", fromlist=["QTableWidget"]).QTableWidget()
+        page.channels = [{"ar_no": 1, "label": "Fe"}]
+        page.results = [{1: 0.75}]
+        page.table = QTableWidget()
+        page.status_label = QLabel()
+        page._current_sample_name = lambda: "A"
+        page._page4_rows = lambda: [{"ar_no": "1", "name": "Fe", "h_sample": "A"}]
 
         page._update_table()
 
