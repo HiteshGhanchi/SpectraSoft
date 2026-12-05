@@ -32,7 +32,8 @@ def saved(itg, name, c, **extra):
 class MergeCurveRowsTests(unittest.TestCase):
     def test_channels_sharing_a_name_keep_their_own_coefficients(self):
         rows = merge_curve_rows(
-            [saved(5, "MN", 0.5, skip="+", point=0.8), saved(6, "MN", 2.0)],
+            [saved(5, "MN", 0.5, ar_no="1", skip="+", point=0.8),
+             saved(6, "MN", 2.0, ar_no="2")],
             [fresh(1, 5, "MN"), fresh(2, 6, "MN")],
         )
 
@@ -40,28 +41,42 @@ class MergeCurveRowsTests(unittest.TestCase):
         self.assertEqual(rows[0]["skip"], "+")
         self.assertEqual(rows[1]["skip"], "")
 
-    def test_coefficients_follow_the_channel_when_page_3_rows_move(self):
+    def test_channel_skip_with_one_wavelength_repeats_the_itg(self):
+        # Manual 5.5 note 2: the same ITG twice, told apart by AR number.
         rows = merge_curve_rows(
-            [saved(3, "C", 0.1), saved(4, "SI", 0.2)],
-            [fresh(1, 4, "SI"), fresh(2, 3, "C"), fresh(3, 9, "CU")],
+            [saved(5, "CR", 0.5, ar_no="3"), saved(5, "CR", 2.0, ar_no="4")],
+            [fresh(3, 5, "CR"), fresh(4, 5, "CR")],
         )
 
-        self.assertEqual([r["c"] for r in rows], [0.2, 0.1, "1.00000000"])
+        self.assertEqual([r["c"] for r in rows], [0.5, 2.0])
 
-    def test_rows_saved_without_itg_are_matched_by_name_in_order(self):
+    def test_row_whose_channel_changed_on_page_3_is_reset_not_reused(self):
+        rows = merge_curve_rows(
+            [saved(3, "C", 0.1, ar_no="2")],
+            [fresh(2, 9, "CU")],
+        )
+
+        self.assertEqual(rows[0]["c"], "1.00000000")
+        self.assertTrue(rows[0]["reset"])
+
+    def test_rows_saved_without_ar_are_matched_by_name_in_order(self):
         old = [{"name": "MN", "c": 0.5}, {"name": "MN", "c": 2.0}]
         rows = merge_curve_rows(old, [fresh(1, 5, "MN"), fresh(2, 6, "MN")])
 
         self.assertEqual([r["c"] for r in rows], [0.5, 2.0])
 
     def test_internal_standard_row_is_fixed_whatever_was_saved(self):
-        rows = merge_curve_rows([saved(1, "FE", 9.0, yn="N")], [fresh(1, 1, "FE", True)])
+        rows = merge_curve_rows(
+            [saved(1, "FE", 9.0, ar_no="1", yn="N")], [fresh(1, 1, "FE", True)]
+        )
 
         self.assertEqual(rows[0]["c"], "1.00000000")
         self.assertEqual(rows[0]["yn"], "I")
 
     def test_old_skip_point_stored_in_skip_moves_to_point(self):
-        rows = merge_curve_rows([{"itg": "5", "name": "CR", "skip": "0.5"}], [fresh(1, 5, "CR")])
+        rows = merge_curve_rows(
+            [{"ar_no": "1", "itg": "5", "name": "CR", "skip": "0.5"}], [fresh(1, 5, "CR")]
+        )
 
         self.assertEqual(rows[0]["point"], "0.5")
         self.assertEqual(rows[0]["skip"], "")

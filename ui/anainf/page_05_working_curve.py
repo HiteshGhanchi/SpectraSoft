@@ -63,17 +63,20 @@ CURVE_KEYS = ("a", "b", "c", "d", "yn", "norm", "skip", "point")
 def merge_curve_rows(saved_rows: list, fresh_rows: list) -> list:
     """Give each Page 3 channel its own saved working-curve row.
 
-    A channel is recognised by its ITG number, in order when an ITG repeats, so
-    two channels that share a NAME (channel skip) keep separate coefficients and
-    the coefficients stay with their channel when Page 3 rows are moved. Rows
-    saved before ITG was stored are matched by NAME, in order.
+    The AR number identifies a row (manual 5.5, notes 1 and 2: even a repeated
+    ITG is told apart by its AR number), so two channels that share a NAME or an
+    ITG (channel skip) keep separate coefficients. The ITG saved with a row is a
+    safety check: if AR n now holds a different channel than when it was saved
+    (Page 3 was edited), its old coefficients do not fit it, so the row is reset
+    to the neutral curve and marked ``reset`` so the page can say so.
+    Rows saved before AR numbers were stored are matched by NAME, in order.
     An internal-standard row is fixed by the manual (a=0, b=0, c=1, d=0, Y/N=I).
     """
-    by_itg, by_name = {}, {}
+    by_ar, by_name = {}, {}
     for row in saved_rows or []:
-        itg = str(row.get("itg", "")).strip()
-        if itg:
-            by_itg.setdefault(itg, []).append(row)
+        ar = str(row.get("ar_no", "")).strip()
+        if ar:
+            by_ar[ar] = row
         else:
             key = str(row.get("name") or row.get("element") or row.get("ele") or "")
             by_name.setdefault(key.strip().upper(), []).append(row)
@@ -83,13 +86,21 @@ def merge_curve_rows(saved_rows: list, fresh_rows: list) -> list:
         if fresh.get("internal"):
             merged.append(dict(fresh))
             continue
-        itg = str(fresh.get("itg", "")).strip()
+        ar = str(fresh.get("ar_no", "")).strip()
         name = str(fresh.get("name") or fresh.get("element") or "").strip().upper()
-        candidates = by_itg.get(itg) or by_name.get(name) or []
-        saved = candidates.pop(0) if candidates else None
+        saved = by_ar.get(ar)
+        if saved is None:
+            candidates = by_name.get(name) or []
+            saved = candidates.pop(0) if candidates else None
 
         row = dict(fresh)
         if saved is not None:
+            saved_itg = str(saved.get("itg", "")).strip()
+            fresh_itg = str(fresh.get("itg", "")).strip()
+            if saved_itg and fresh_itg and saved_itg != fresh_itg:
+                row["reset"] = True
+                merged.append(row)
+                continue
             for key in CURVE_KEYS:
                 if key in saved:
                     row[key] = saved[key]
@@ -664,6 +675,7 @@ class WorkingCurvePage(QWidget):
 
                     self._populate_table(merged_rows)
                     self._load_curve_versions()
+                    self._notify_resets(merged_rows)
                     return
 
         finally:
@@ -671,6 +683,19 @@ class WorkingCurvePage(QWidget):
 
         self._populate_table(self._rows_from_page3())
         self._load_curve_versions()
+
+    def _notify_resets(self, rows: list):
+        reset = [row for row in rows if row.get("reset")]
+        if not reset:
+            return
+        listing = ", ".join(f"AR-No. {r.get('ar_no')} ({r.get('name')})" for r in reset)
+        self._show_msg(
+            "Working Curve",
+            "Page 3 was changed for these channels after their curves were saved, so "
+            "their coefficients were reset to the neutral curve (a=0, b=0, c=1, d=0):\n"
+            + listing + "\n\nEnter the coefficients again, then click OK.",
+            QMessageBox.Icon.Warning,
+        )
 
     def _load_curve_versions(self):
         session = get_session()
