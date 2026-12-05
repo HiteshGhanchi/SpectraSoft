@@ -99,3 +99,64 @@ asks the question in plain words.
 **Question**
 - When Job 8 is run again later, after alpha, beta or k have changed, should it file the
   drift-corrected intensity (INT.2) or still the raw one?
+
+---
+
+## Q5. Should the averages measured in Jobs 2 and 3 be kept, or only printed?
+
+**Where:** Job 2 (1-point, manual 9.5) and Job 3 (2-point, manual 9.4).
+
+**What the manual says**
+- When the N measurements of a sample are done, the average per element is shown on
+  screen and "sent to the printer", then "Set next Sample" appears (9.4 step 7, 9.5 step 7).
+- Only the results of Cal (F3) are filed in the Drift Correction table: alpha and beta
+  (Job 3), or k (Job 2). The sample averages themselves are not said to be filed.
+- Job 8 is different: its averages are filed in the H, L and K intensity items (9.6 step 8).
+- The manual does not say what happens to the sample averages when the job is left.
+
+**What the software does now**
+- Job 2 and Job 3 keep the sample averages only in memory until Cal is pressed or the
+  page is left. They are not saved. Print and Export CSV are separate buttons.
+- Job 8 files its averages into Page 4 automatically after the Nth burn.
+
+**Questions**
+1. Is it correct that the sample averages of Jobs 2 and 3 are not stored anywhere?
+2. Should they be printed automatically after the Nth burn, as the manual says, instead of
+   with a Print button?
+
+---
+
+## Q6. Cal pressed halfway, and what to do with the internal-standard channel
+
+**Where:** Jobs 2 and 3 (manual 9.4 and 9.5, note 1) and Page 4 (manual 5.7).
+
+**What the manual says**
+- If Cal is pressed halfway, only the elements that have values are calculated; the other
+  elements keep their previous values.
+- Page 4 gives the internal-standard channel the fixed values `*`, 0, 1, 0, 1 (5.7).
+- The manual does not say whether the internal-standard row appears in the job screens.
+
+**What the software does now**
+- Cal calculates only the channels whose samples were measured; others keep previous values.
+- The internal-standard row is not listed in the jobs and is never changed by Cal.
+- A channel whose target is 0 (not filed by Job 8) is skipped with the reason "run Job 8 first".
+
+**Questions**
+1. Is it right to leave the internal-standard row out of Jobs 2, 3 and 8?
+2. If a target is still 0, should Cal skip the channel (as now) or show an error?
+
+---
+
+## Q7. Jobs 2, 3 and 8 have not been tried on the real instrument
+
+**Where:** Jobs 2, 3 and 8.
+
+**What we know**
+- The logic and screens are checked with tests only. The real firmware returns 0 on inputs
+  that are not wired, so a full run with real samples has not been done.
+- The manual does not give the 1-point formula in words. The software uses
+  k = K target / (alpha x I + beta), taken from manual 5.7 (k = H_target / (alpha x I_H + beta)).
+
+**Question**
+- Is k = K target / (alpha x I + beta) the right 1-point formula, with alpha and beta taken
+  from Page 4 (alpha 1 and beta 0 when they were never calibrated)?
