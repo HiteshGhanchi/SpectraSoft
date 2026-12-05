@@ -243,6 +243,15 @@ QPushButton#secondaryButton {{
     color: {COLORS['shell']};
 }}
 
+QMessageBox, QDialog {{
+    background-color: {COLORS['surface']};
+    color: {COLORS['text']};
+}}
+
+QMessageBox QLabel {{
+    color: {COLORS['text']};
+}}
+
 QPushButton#dangerButton {{
     background-color: {COLORS['red_soft']};
     color: {COLORS['red']};

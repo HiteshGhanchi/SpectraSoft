@@ -73,6 +73,27 @@ def _load_source_options() -> list:
         session.close()
 
 
+def _source_token(selection) -> str:
+    """Hex code part of a dropdown entry like '9: Normal Spark'."""
+    return str(selection).split(":", 1)[0].strip().upper()
+
+
+TIME_FIELD_NAMES = (
+    "Purge",
+    "SEQ1 Preburn", "SEQ2 Preburn", "SEQ3 Preburn",
+    "SEQ1 Integ.", "SEQ2 Integ.", "SEQ3 Integ.",
+    "Clean",
+)
+
+
+def invalid_time_fields(values) -> list:
+    """Names of time cells that are not a whole number of 0.1 sec (0 or more)."""
+    return [
+        name for name, text in zip(TIME_FIELD_NAMES, values)
+        if not str(text).strip().isdigit()
+    ]
+
+
 class SourceConditionPage(QWidget):
     def __init__(self, main_window, group_id: int, group_name: str):
         super().__init__()
@@ -383,10 +404,10 @@ class SourceConditionPage(QWidget):
         )
 
         for txt, slot in [
-            ("1:OK", self._on_ok),
-            ("2:Next", self._on_next),
-            ("3:Pre.", self._on_pre),
-            ("4:Print", self._on_print),
+            ("OK", self._on_ok),
+            ("Next", self._on_next),
+            ("Pre.", self._on_pre),
+            ("Print", self._on_print),
         ]:
             b = QPushButton(txt)
             b.setStyleSheet(btn_style)
@@ -395,7 +416,7 @@ class SourceConditionPage(QWidget):
 
         bbl.addStretch()
 
-        canc = QPushButton("9:Cancel")
+        canc = QPushButton("Cancel")
         canc.setStyleSheet(btn_style)
         canc.clicked.connect(self._on_cancel)
         bbl.addWidget(canc)
@@ -438,11 +459,30 @@ class SourceConditionPage(QWidget):
             (self._src3, "source_seq3"),
             (self._srcc, "source_clean"),
         ]:
-            saved = d.get(key, "")
+            saved = _source_token(d.get(key, ""))
             for i in range(combo_w.count()):
-                if combo_w.itemText(i) == saved:
+                if _source_token(combo_w.itemText(i)) == saved:
                     combo_w.setCurrentIndex(i)
                     break
+
+    def _time_values(self):
+        return [
+            self._purge.text(),
+            self._pb1.text(), self._pb2.text(), self._pb3.text(),
+            self._ig1.text(), self._ig2.text(), self._ig3.text(),
+            self._clean.text(),
+        ]
+
+    def _validate(self) -> bool:
+        bad = invalid_time_fields(self._time_values())
+        if not bad:
+            return True
+        QMessageBox.warning(
+            self,
+            "Invalid time",
+            "Enter a whole number (x0.1 sec, 0 or more) in: " + ", ".join(bad) + ".",
+        )
+        return False
 
     def _save(self):
         session = get_session()
@@ -465,10 +505,14 @@ class SourceConditionPage(QWidget):
 
     # Buttons
     def _on_ok(self):
+        if not self._validate():
+            return
         self._save()
         QMessageBox.information(self, "Saved", "Settings saved successfully.")
 
     def _on_next(self):
+        if not self._validate():
+            return
         self._save()
         from ui.anainf.page_03_channel import ChannelPage
         self.main_window.set_right_widget(
@@ -476,6 +520,8 @@ class SourceConditionPage(QWidget):
         )
 
     def _on_pre(self):
+        if not self._validate():
+            return
         self._save()
         self.main_window._show_home_content()
 

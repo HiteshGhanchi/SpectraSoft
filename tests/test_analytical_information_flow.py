@@ -114,6 +114,7 @@ class AnalyticalInformationFlowTests(unittest.TestCase):
         page.main_window = main_window
         page.group_id = 1
         page.group_name = "TEST"
+        page._validate = lambda: True
         page._save = lambda: None
 
         with patch("ui.anainf.page_03_channel.ChannelPage") as channel_page:
