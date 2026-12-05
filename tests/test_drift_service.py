@@ -7,6 +7,7 @@ from core.analysis.drift_service import (
     file_target_values,
     file_target_values_by_ar,
     normalize_drift_row,
+    recalibrate_two_point,
     rows_matching_sample,
     target_fill_state,
 )
@@ -114,6 +115,57 @@ class DriftTargetFilingByArTests(unittest.TestCase):
         row = {"h_sample": "*", "l_sample": "*", "k_sample": "*",
                "h_target": "1", "l_target": "1", "k_target": "1"}
         self.assertEqual(target_fill_state(row), "")
+
+
+class TwoPointRecalibrationTests(unittest.TestCase):
+    def _row(self, ar, name, h="A", l="B", h_target="10", l_target="2", **extra):
+        row = {"ar_no": str(ar), "name": name, "h_sample": h, "l_sample": l,
+               "h_target": h_target, "l_target": l_target,
+               "alpha": "1.0000", "beta": "0.00000", "k_coeff": "1.2345"}
+        row.update(extra)
+        return row
+
+    def test_alpha_beta_follow_the_manual_formula_and_k_becomes_one(self):
+        rows = [self._row(2, "C")]
+
+        result = recalibrate_two_point(rows, {"A": {2: 8.0}, "B": {2: 4.0}})
+
+        # alpha = (10 - 2) / (8 - 4) = 2, beta = 10 - 2 * 8 = -6
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(rows[0]["alpha"], "2.0000")
+        self.assertEqual(rows[0]["beta"], "-6.00000")
+        self.assertEqual(rows[0]["k_coeff"], "1.0000")
+
+    def test_channels_sharing_a_name_use_their_own_intensities(self):
+        rows = [self._row(4, "MN"), self._row(5, "MN")]
+
+        recalibrate_two_point(rows, {"A": {4: 8.0, 5: 6.0}, "B": {4: 4.0, 5: 2.0}})
+
+        self.assertEqual(rows[0]["alpha"], "2.0000")
+        self.assertEqual(rows[1]["alpha"], "2.0000")
+        self.assertEqual(rows[0]["beta"], "-6.00000")
+        self.assertEqual(rows[1]["beta"], "-2.00000")
+
+    def test_unfinished_rows_keep_previous_values_and_report_why(self):
+        rows = [
+            self._row(1, "FE", h="*", l="*"),
+            self._row(2, "C", h="A", l="X"),
+            self._row(3, "SI", h_target="0.00000"),
+            self._row(4, "MN"),
+            self._row(5, "P"),
+        ]
+        samples = {"A": {3: 8.0, 4: 5.0, 5: 3.0}, "B": {3: 4.0, 4: 5.0}}
+
+        result = recalibrate_two_point(rows, samples)
+
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(result["skipped"], {
+            "not_registered": 1, "not_measured": 1, "targets_not_filed": 1,
+            "equal_intensities": 1, "no_value": 1,
+        })
+        for row in rows:
+            self.assertEqual(row["alpha"], "1.0000")
+            self.assertEqual(row["k_coeff"], "1.2345")
 
 
 if __name__ == "__main__":

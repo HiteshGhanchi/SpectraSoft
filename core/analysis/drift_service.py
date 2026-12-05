@@ -65,14 +65,18 @@ def _ar_number(row: dict):
         return None
 
 
-def rows_matching_sample(rows: list[dict], sample: str) -> list[dict]:
-    """Page 4 rows whose H, L or K sample name is this sample (never '*')."""
+def rows_matching_sample(rows: list[dict], sample: str, roles=None) -> list[dict]:
+    """Page 4 rows whose H, L or K sample name is this sample (never '*').
+
+    roles limits the check to some sample fields, e.g. ("h_sample", "l_sample").
+    """
     sample_key = str(sample or "").strip().upper()
     if not sample_key or sample_key == "*":
         return []
+    fields = tuple(roles) if roles else tuple(f for f, _ in _ROLE_KEYS)
     matched = []
     for row in rows or []:
-        for sample_field, _target_field in _ROLE_KEYS:
+        for sample_field in fields:
             if str(row.get(sample_field, "")).strip().upper() == sample_key:
                 matched.append(row)
                 break
@@ -120,6 +124,83 @@ def target_fill_state(row: dict) -> str:
     if h and l:
         return "blue"
     return ""
+
+
+TWO_POINT_SKIP_REASONS = {
+    "not_registered": "no H/L sample registered (or internal standard)",
+    "not_measured": "H or L sample not measured yet",
+    "no_value": "channel has no measured value",
+    "targets_not_filed": "H/L target not filed (run Job 8 first)",
+    "equal_intensities": "H and L intensities are equal",
+}
+
+
+def recalibrate_two_point(rows: list[dict], samples: dict) -> dict:
+    """Manual 9.4: file alpha and beta for every row whose H and L were measured.
+
+    samples maps an uppercase sample name to {AR number: average intensity}.
+    Updated rows get the new alpha and beta, and k is set to 1.0 (manual 9.4
+    step 9). Rows that cannot be calculated keep their previous values (note 1).
+
+    Returns {"updated": n, "skipped": {reason: count}, "details": [...]}, where
+    each detail has ar_no, name, h_sample, l_sample, i_h, i_l, alpha, beta, status.
+    """
+    updated = 0
+    skipped: dict[str, int] = {}
+    details = []
+
+    for row in rows or []:
+        ar_no = _ar_number(row)
+        name = str(row.get("name", "")).strip()
+        h_sample = str(row.get("h_sample", "")).strip().upper()
+        l_sample = str(row.get("l_sample", "")).strip().upper()
+        detail = {
+            "ar_no": ar_no, "name": name, "h_sample": h_sample, "l_sample": l_sample,
+            "i_h": None, "i_l": None, "alpha": None, "beta": None, "status": "",
+        }
+
+        def skip(reason: str):
+            skipped[reason] = skipped.get(reason, 0) + 1
+            detail["status"] = reason
+            details.append(detail)
+
+        if not h_sample or not l_sample or "*" in (h_sample, l_sample):
+            skip("not_registered")
+            continue
+        if h_sample not in samples or l_sample not in samples:
+            skip("not_measured")
+            continue
+        if ar_no is None or ar_no not in samples[h_sample] or ar_no not in samples[l_sample]:
+            skip("no_value")
+            continue
+
+        try:
+            i_h = float(samples[h_sample][ar_no])
+            i_l = float(samples[l_sample][ar_no])
+            h_target = float(str(row.get("h_target", "")).strip() or 0)
+            l_target = float(str(row.get("l_target", "")).strip() or 0)
+        except (TypeError, ValueError):
+            skip("targets_not_filed")
+            continue
+        detail["i_h"], detail["i_l"] = i_h, i_l
+
+        if h_target == 0.0 or l_target == 0.0:
+            skip("targets_not_filed")
+            continue
+        try:
+            alpha, beta = calculate_alpha_beta(h_target, l_target, i_h, i_l)
+        except ValueError:
+            skip("equal_intensities")
+            continue
+
+        row["alpha"] = f"{alpha:.4f}"
+        row["beta"] = f"{beta:.5f}"
+        row["k_coeff"] = "1.0000"
+        detail["alpha"], detail["beta"], detail["status"] = alpha, beta, "ok"
+        details.append(detail)
+        updated += 1
+
+    return {"updated": updated, "skipped": skipped, "details": details}
 
 
 def calculate_alpha_beta(

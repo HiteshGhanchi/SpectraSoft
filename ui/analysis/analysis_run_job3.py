@@ -3,15 +3,16 @@ SpectraSoft — Job 3: 2-Point Recalibration
 
 This page performs 2-point recalibration using Page 4 H/L sample mappings.
 
-Workflow:
-1. User selects a Page 4 H/L sample name.
-2. User presses Start one or more times to collect N burns.
-3. The page calculates AVE for that sample.
-4. User presses "Store Sample / Next Sample".
-5. Repeat for all required H/L samples.
-6. User presses "Cal / File".
-7. The software calculates α and β for each Page 4 row where both H and L
-   samples were measured in the current session.
+Workflow (manual 9.4):
+1. User selects a Page 4 H/L sample name (and, if wanted, an Index).
+2. User presses Start once per burn; N burns are collected (N is set on this
+   page, standing in for the manual's Mode O).
+3. After the Nth burn the average is stored and "Set next Sample" is shown.
+4. Repeat for all required H/L samples.
+5. User presses "Cal / File" (the manual's F3).
+6. The software calculates α and β for each Page 4 row where both H and L
+   samples were measured in the current session, sets k to 1.0, and shows
+   the results on screen. Rows that cannot be calculated keep their values.
 
 Formula:
     alpha = (H_Target - L_Target) / (I_H - I_L)
@@ -21,25 +22,33 @@ Important:
 - Uses processed intensities from AnalysisWorker, not raw ADC.
 - Blank H/L values are skipped.
 - "*" H/L values are skipped.
-- Existing k values are preserved.
+- Results are keyed by AR number, so channels sharing a NAME stay apart.
 """
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QFrame, QMessageBox,
     QProgressBar, QTableWidget, QTableWidgetItem,
-    QAbstractItemView, QFileDialog, QComboBox
+    QAbstractItemView, QFileDialog, QComboBox, QSpinBox, QLineEdit
 )
 from PyQt6.QtCore import Qt, QTimer, QDate
 from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from core.analysis.drift_service import calculate_alpha_beta
+from core.analysis.channel_identity import channel_labels
+from core.analysis.drift_service import (
+    TWO_POINT_SKIP_REASONS,
+    recalibrate_two_point,
+    rows_matching_sample,
+)
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 
 import csv
+
+# Manual 9.3: the number of analyses N can be set up to 21.
+MAX_BURNS = 21
 
 
 class Job3RecalPage(QWidget):
@@ -57,19 +66,19 @@ class Job3RecalPage(QWidget):
 
         # Current selected sample burns:
         # [
-        #   {"C": 95.1, "SI": 80.2, ...},
-        #   {"C": 95.4, "SI": 80.5, ...}
+        #   {2: 95.1, 3: 80.2, ...},   (AR number -> intensity)
+        #   {2: 95.4, 3: 80.5, ...}
         # ]
         self.results = []
 
         # Stored session sample averages:
         # {
-        #   "GOLD_A": {"C": 95.2, "SI": 80.3},
-        #   "GOLD_C": {"C": 31.5, "SI": 42.1},
+        #   "GOLD_A": {2: 95.2, 3: 80.3},
+        #   "GOLD_C": {2: 31.5, 3: 42.1},
         # }
         self.sample_results = {}
 
-        self.element_names = []
+        self.channels = []
         self.required_samples = []
 
         self.an_count = 0
@@ -148,7 +157,7 @@ class Job3RecalPage(QWidget):
 
         # ── Status Label ─────────────────────────────────────────────────
         self.status_label = QLabel(
-            "Ready. Select a Page 4 H/L sample, run burns, then store the sample."
+            "Ready. Select a Page 4 H/L sample, then press Start. The average is stored after the Nth burn."
         )
         self.status_label.setStyleSheet(
             "QLabel{"
@@ -216,6 +225,16 @@ class Job3RecalPage(QWidget):
 
         outer_layout.addWidget(self.table, stretch=1)
 
+        # Manual 9.4 step 9: alpha and beta are shown on screen after Cal.
+        self.result_table = QTableWidget()
+        self.result_table.setStyleSheet(self.table.styleSheet())
+        self.result_table.verticalHeader().setVisible(False)
+        self.result_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.result_table.verticalHeader().setDefaultSectionSize(27)
+        self.result_table.setMaximumHeight(190)
+        self.result_table.hide()
+        outer_layout.addWidget(self.result_table)
+
         # ── Footer ───────────────────────────────────────────────────────
         footer = QWidget()
         footer.setAutoFillBackground(True)
@@ -261,10 +280,6 @@ class Job3RecalPage(QWidget):
         self.btn_stop.clicked.connect(self._on_stop)
         self.btn_stop.setEnabled(False)
 
-        self.btn_store = QPushButton("Store Sample / Next Sample")
-        self.btn_store.setStyleSheet(btn_style)
-        self.btn_store.clicked.connect(self._on_store_sample)
-
         self.btn_cal = QPushButton("Cal / File")
         self.btn_cal.setStyleSheet(btn_style)
         self.btn_cal.clicked.connect(self._on_cal_file)
@@ -283,7 +298,6 @@ class Job3RecalPage(QWidget):
 
         btn_layout.addWidget(self.btn_start)
         btn_layout.addWidget(self.btn_stop)
-        btn_layout.addWidget(self.btn_store)
         btn_layout.addWidget(self.btn_cal)
         btn_layout.addWidget(self.btn_reset)
         btn_layout.addWidget(self.btn_reset_session)
@@ -337,7 +351,27 @@ class Job3RecalPage(QWidget):
             "selection-color:white;"
             "}"
         )
+        self.sample_name.currentIndexChanged.connect(self._on_sample_changed)
         row.addWidget(self.sample_name)
+
+        row.addSpacing(12)
+        n_label = QLabel("N:")
+        n_label.setStyleSheet("color:black;font:9pt Arial;")
+        row.addWidget(n_label)
+        self.n_spin = QSpinBox()
+        self.n_spin.setRange(1, MAX_BURNS)
+        self.n_spin.setValue(1)
+        self.n_spin.setToolTip("Number of burns to average for each sample")
+        row.addWidget(self.n_spin)
+
+        row.addSpacing(12)
+        index_label = QLabel("Index:")
+        index_label.setStyleSheet("color:black;font:9pt Arial;")
+        row.addWidget(index_label)
+        self.index_edit = QLineEdit()
+        self.index_edit.setFixedWidth(140)
+        self.index_edit.setPlaceholderText("any characters")
+        row.addWidget(self.index_edit)
 
         row.addStretch()
         layout.addLayout(row)
@@ -368,15 +402,7 @@ class Job3RecalPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for entry in group.page_03_channel:
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
-                    itg = str(entry.get("itg", "")).strip()
-
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                    if display_name:
-                        self.element_names.append(display_name)
+                self.channels = channel_labels(group.page_03_channel)
 
         finally:
             session.close()
@@ -442,8 +468,39 @@ class Job3RecalPage(QWidget):
     # Table / Averages
     # =========================================================================
 
+    def _visible_channels(self) -> list:
+        """Manual 9.4 step 6: only the elements that use the selected H/L sample."""
+        wanted = set()
+        rows = rows_matching_sample(
+            self._get_page4_rows(),
+            self._current_sample_name(),
+            roles=("h_sample", "l_sample"),
+        )
+        for row in rows:
+            try:
+                wanted.add(int(str(row.get("ar_no", "")).strip()))
+            except ValueError:
+                continue
+        return [ch for ch in self.channels if ch["ar_no"] in wanted]
+
+    def _table_data(self, channels: list):
+        """(headers, rows of text) for the given channels and the burns so far."""
+        averages = self._calculate_averages()
+        headers = ["Element", "AVE"] + [f"N={i + 1}" for i in range(len(self.results))]
+        rows = []
+        for channel in channels:
+            ar_no = channel["ar_no"]
+            row = [
+                channel["label"],
+                f"{averages[ar_no]:.5f}" if ar_no in averages else "",
+            ]
+            for burn in self.results:
+                row.append(f"{float(burn[ar_no]):.5f}" if ar_no in burn else "")
+            rows.append(row)
+        return headers, rows
+
     def _update_table(self):
-        if not self.element_names:
+        if not self.channels:
             self.table.setRowCount(0)
             self.table.setColumnCount(0)
             self.status_label.setText(
@@ -451,67 +508,68 @@ class Job3RecalPage(QWidget):
             )
             return
 
-        num_burns = len(self.results)
-        num_cols = 2 + num_burns
+        headers, rows = self._table_data(self._visible_channels())
 
-        self.table.setRowCount(len(self.element_names))
-        self.table.setColumnCount(num_cols)
-
-        headers = ["Element", "AVE"]
-
-        for i in range(num_burns):
-            headers.append(f"N={i + 1}")
-
+        self.table.setRowCount(len(rows))
+        self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
+        for col in range(len(headers)):
+            self.table.setColumnWidth(col, 90)
 
-        self.table.setColumnWidth(0, 90)
-        self.table.setColumnWidth(1, 90)
-
-        for i in range(num_burns):
-            self.table.setColumnWidth(2 + i, 90)
-
-        averages = self._calculate_averages()
-
-        for row, elem in enumerate(self.element_names):
-            elem_item = QTableWidgetItem(elem)
-            elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row, 0, elem_item)
-
-            if elem in averages:
-                avg_item = QTableWidgetItem(f"{averages[elem]:.5f}")
-                avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 1, avg_item)
-
-            for burn_index, burn in enumerate(self.results):
-                val = burn.get(elem, 0.0)
-                try:
-                    val_float = float(val)
-                except (TypeError, ValueError):
-                    val_float = 0.0
-
-                val_item = QTableWidgetItem(f"{val_float:.5f}")
-                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 2 + burn_index, val_item)
+        for row_index, cells in enumerate(rows):
+            for col, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter if col == 0
+                    else Qt.AlignmentFlag.AlignRight
+                )
+                self.table.setItem(row_index, col, item)
 
         self.table.resizeRowsToContents()
 
     def _calculate_averages(self) -> dict:
+        """Average of each channel over the burns so far, keyed by AR number."""
         averages = {}
 
-        for elem in self.element_names:
+        for channel in self.channels:
+            ar_no = channel["ar_no"]
             values = []
 
             for burn in self.results:
-                if elem in burn:
+                if ar_no in burn:
                     try:
-                        values.append(float(burn[elem]))
+                        values.append(float(burn[ar_no]))
                     except (TypeError, ValueError):
                         pass
 
             if values:
-                averages[elem] = sum(values) / len(values)
+                averages[ar_no] = sum(values) / len(values)
 
         return averages
+
+    def _burn_from_result(self, results: dict) -> dict:
+        """One burn as {AR number: intensity}."""
+        by_channel = results.get("channel_intensities")
+        if isinstance(by_channel, dict):
+            burn = {}
+            for key, value in by_channel.items():
+                if str(key).startswith("AR:"):
+                    try:
+                        burn[int(str(key)[3:])] = float(value)
+                    except ValueError:
+                        continue
+            if burn:
+                return burn
+
+        data = results.get("intensities") or results.get("raw_adc") or results
+        burn = {}
+        for channel in self.channels:
+            if channel["label"] in data:
+                try:
+                    burn[channel["ar_no"]] = float(data[channel["label"]])
+                except (TypeError, ValueError):
+                    continue
+        return burn
 
     def _update_footer_counts(self):
         self.an_label.setText(f"AN: {self.an_count}")
@@ -583,7 +641,7 @@ class Job3RecalPage(QWidget):
         if self.worker and self.worker.isRunning():
             return
 
-        if not self.element_names:
+        if not self.channels:
             QMessageBox.warning(
                 self,
                 "No Elements",
@@ -605,8 +663,13 @@ class Job3RecalPage(QWidget):
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.sample_name.setEnabled(False)
+        self.n_spin.setEnabled(False)
+        self.index_edit.setEnabled(False)
 
-        self.status_label.setText(f"Starting 2-point recalibration burn for {sample}...")
+        self.status_label.setText(
+            f"Starting burn {len(self.results) + 1} of {self.n_spin.value()} "
+            f"for {sample}..."
+        )
         self.progress_bar.setValue(0)
 
         self.worker = AnalysisWorker(
@@ -635,26 +698,59 @@ class Job3RecalPage(QWidget):
         self.progress_bar.setValue(percent)
 
     def _on_result(self, results: dict):
-        if "intensities" in results:
-            data = results["intensities"]
-        elif "raw_adc" in results:
-            data = results["raw_adc"]
-        else:
-            data = results
-
         self.an_count += 1
         self.tan_count += 1
         self._update_footer_counts()
 
-        self.results.append(data)
+        self.results.append(self._burn_from_result(results))
 
         self.st_counter.setText(f"ST No.: {len(self.results)}")
         self._update_table()
-
-        self.status_label.setText(
-            f"Burn {len(self.results)} complete for sample {self._current_sample_name()}."
-        )
         self.progress_bar.setValue(100)
+
+        total = self.n_spin.value()
+        sample = self._current_sample_name()
+        if len(self.results) >= total:
+            self._store_current_sample()
+        else:
+            self.status_label.setText(
+                f"Burn {len(self.results)} of {total} complete for sample {sample}. "
+                "Move to a new spot and press Start."
+            )
+
+    def _store_current_sample(self):
+        """Manual 9.4 step 7: after the Nth burn keep the average, ask for the next sample."""
+        sample = self._current_sample_name()
+        averages = self._calculate_averages()
+
+        if not sample or not averages:
+            return
+
+        # Measuring a sample again replaces its earlier stored average.
+        self.sample_results[sample] = averages
+
+        self.sample_name.setEnabled(True)
+        self.n_spin.setEnabled(True)
+        self.index_edit.setEnabled(True)
+        self._update_progress_summary()
+
+        missing = [s for s in self.required_samples if s not in self.sample_results]
+        if missing:
+            self.status_label.setText(
+                f"Sample {sample} stored. Set next Sample: {', '.join(missing)}."
+            )
+        else:
+            self.status_label.setText(
+                f"Sample {sample} stored. All samples measured - press Cal / File."
+            )
+
+    def _on_sample_changed(self, _index):
+        """A different sample starts a fresh set of burns."""
+        if self.worker and self.worker.isRunning():
+            return
+        self.results = []
+        self.st_counter.setText("ST No.: \u2014")
+        self._update_table()
 
     def _on_error(self, error_msg: str):
         QMessageBox.critical(self, "Analysis Error", error_msg)
@@ -674,59 +770,6 @@ class Job3RecalPage(QWidget):
         if self.status_label.text() == "Stopping...":
             self.status_label.setText("Stopped")
 
-    def _on_store_sample(self):
-        sample = self._current_sample_name()
-
-        if not sample:
-            QMessageBox.warning(
-                self,
-                "Sample Required",
-                "Please select a sample before storing."
-            )
-            return
-
-        if not self.results:
-            QMessageBox.warning(
-                self,
-                "No Data",
-                "No burns are available for the current sample."
-            )
-            return
-
-        averages = self._calculate_averages()
-
-        if not averages:
-            QMessageBox.warning(
-                self,
-                "No Data",
-                "No valid average intensities are available."
-            )
-            return
-
-        if sample in self.sample_results:
-            reply = QMessageBox.question(
-                self,
-                "Overwrite Sample",
-                f"Sample {sample} was already stored in this session.\n\nOverwrite it?",
-                QMessageBox.StandardButton.Yes |
-                QMessageBox.StandardButton.No
-            )
-
-            if reply != QMessageBox.StandardButton.Yes:
-                return
-
-        self.sample_results[sample] = averages
-
-        self.results = []
-        self.st_counter.setText("ST No.: —")
-        self.sample_name.setEnabled(True)
-        self._update_table()
-        self._update_progress_summary()
-
-        self.status_label.setText(
-            f"Sample {sample} stored. Set next sample and press Start."
-        )
-
     def _on_reset_current(self):
         if self.results:
             reply = QMessageBox.question(
@@ -741,8 +784,10 @@ class Job3RecalPage(QWidget):
                 return
 
         self.results = []
-        self.st_counter.setText("ST No.: —")
+        self.st_counter.setText("ST No.: \u2014")
         self.sample_name.setEnabled(True)
+        self.n_spin.setEnabled(True)
+        self.index_edit.setEnabled(True)
         self._update_table()
         self.status_label.setText("Current sample reset.")
 
@@ -760,8 +805,11 @@ class Job3RecalPage(QWidget):
 
         self.results = []
         self.sample_results = {}
-        self.st_counter.setText("ST No.: —")
+        self.result_table.hide()
+        self.st_counter.setText("ST No.: \u2014")
         self.sample_name.setEnabled(True)
+        self.n_spin.setEnabled(True)
+        self.index_edit.setEnabled(True)
         self._update_table()
         self._update_progress_summary()
         self.status_label.setText("Session reset.")
@@ -775,18 +823,33 @@ class Job3RecalPage(QWidget):
             QMessageBox.warning(
                 self,
                 "No Stored Samples",
-                "No sample averages are stored. Use Store Sample / Next Sample first."
+                "No sample averages are stored. Measure the H and L samples first."
             )
             return
 
-        updated, skipped = self._calculate_and_file_alpha_beta()
+        summary = self._calculate_and_file_alpha_beta()
+        updated = summary["updated"]
+        skipped = summary["skipped"]
+
+        self._show_alpha_beta(summary["details"])
+
+        # Rows with no H/L registered (for example the internal standard) are
+        # normal, so they are not listed as problems.
+        problems = {
+            reason: count for reason, count in skipped.items()
+            if reason != "not_registered"
+        }
+        problem_text = "\n".join(
+            f"  {count} row(s): {TWO_POINT_SKIP_REASONS[reason]}"
+            for reason, count in problems.items()
+        )
 
         if updated == 0:
             QMessageBox.warning(
                 self,
                 "No Rows Updated",
-                "No Page 4 rows had both H and L samples measured.\n\n"
-                f"Skipped rows: {skipped}"
+                "No Page 4 row could be calculated."
+                + (f"\n\n{problem_text}" if problem_text else "")
             )
             return
 
@@ -794,111 +857,68 @@ class Job3RecalPage(QWidget):
             self,
             "Recalibration Completed",
             f"2-point recalibration completed.\n\n"
-            f"Rows updated: {updated}\n"
-            f"Rows skipped: {skipped}"
+            f"Rows updated: {updated} (alpha and beta filed, k set to 1.0)"
+            + (f"\n\nNot calculated (previous values kept):\n{problem_text}"
+               if problem_text else "")
         )
 
         self._update_progress_summary()
         self.status_label.setText(
-            f"Cal / File completed. Updated α and β for {updated} rows."
+            f"Cal / File completed. Updated alpha and beta for {updated} rows."
         )
 
-    def _calculate_and_file_alpha_beta(self) -> tuple[int, int]:
-        """
-        Calculate and file alpha/beta into Page 4.
+    def _show_alpha_beta(self, details: list):
+        """Manual 9.4 step 9: show the calculated alpha and beta on screen."""
+        headers = ["AR-No.", "Element", "H", "L", "I(H)", "I(L)", "alpha", "beta", "Result"]
+        self.result_table.setColumnCount(len(headers))
+        self.result_table.setHorizontalHeaderLabels(headers)
+        shown = [d for d in details if d["status"] != "not_registered"]
+        self.result_table.setRowCount(len(shown))
 
-        For each Page 4 row:
-        - H and L samples must be non-empty and not "*".
-        - Both H and L samples must be measured in this session.
-        - Element must exist in both sample average dictionaries.
-        - H/L targets must be valid.
-        - I_H - I_L must not be zero.
-        """
+        for row_index, detail in enumerate(shown):
+            def number(value, places):
+                return "" if value is None else f"{value:.{places}f}"
+
+            cells = [
+                str(detail["ar_no"] or ""),
+                detail["name"],
+                detail["h_sample"],
+                detail["l_sample"],
+                number(detail["i_h"], 5),
+                number(detail["i_l"], 5),
+                number(detail["alpha"], 4),
+                number(detail["beta"], 5),
+                "OK" if detail["status"] == "ok"
+                else TWO_POINT_SKIP_REASONS.get(detail["status"], detail["status"]),
+            ]
+            for col, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter if col < 4
+                    else Qt.AlignmentFlag.AlignRight
+                )
+                self.result_table.setItem(row_index, col, item)
+
+        self.result_table.resizeColumnsToContents()
+        self.result_table.setVisible(bool(shown))
+
+    def _calculate_and_file_alpha_beta(self) -> dict:
+        """Calculate alpha/beta for the stored samples and file them into Page 4."""
         session = get_session()
-        updated = 0
-        skipped = 0
 
         try:
             group = session.get(AnalyticalGroup, self.group_id)
-
-            if not group:
-                return 0, 0
-
-            page4 = group.page_04_drift
+            page4 = group.page_04_drift if group else None
 
             if not isinstance(page4, dict) or not isinstance(page4.get("rows"), list):
-                return 0, 0
+                return {"updated": 0, "skipped": {}, "details": []}
 
-            rows = page4["rows"]
-
-            for row in rows:
-                elem = str(row.get("name", "")).strip()
-
-                if not elem:
-                    skipped += 1
-                    continue
-
-                h_sample = str(row.get("h_sample", "")).strip().upper()
-                l_sample = str(row.get("l_sample", "")).strip().upper()
-
-                if not h_sample or not l_sample:
-                    skipped += 1
-                    continue
-
-                if h_sample == "*" or l_sample == "*":
-                    skipped += 1
-                    continue
-
-                if h_sample not in self.sample_results:
-                    skipped += 1
-                    continue
-
-                if l_sample not in self.sample_results:
-                    skipped += 1
-                    continue
-
-                h_values = self.sample_results[h_sample]
-                l_values = self.sample_results[l_sample]
-
-                if elem not in h_values or elem not in l_values:
-                    skipped += 1
-                    continue
-
-                try:
-                    i_h = float(h_values[elem])
-                    i_l = float(l_values[elem])
-                    h_target = float(str(row.get("h_target", "0")).strip() or "0")
-                    l_target = float(str(row.get("l_target", "0")).strip() or "0")
-                except (TypeError, ValueError):
-                    skipped += 1
-                    continue
-
-                # If both targets are zero, row is effectively unconfigured.
-                if h_target == 0.0 and l_target == 0.0:
-                    skipped += 1
-                    continue
-
-                try:
-                    alpha, beta = calculate_alpha_beta(
-                        h_target, l_target, i_h, i_l
-                    )
-                except ValueError:
-                    skipped += 1
-                    continue
-
-                row["alpha"] = f"{alpha:.4f}"
-                row["beta"] = f"{beta:.5f}"
-
-                # k is preserved. If missing, use neutral default.
-                if not str(row.get("k_coeff", "")).strip():
-                    row["k_coeff"] = "1.0000"
-
-                updated += 1
+            summary = recalibrate_two_point(page4["rows"], self.sample_results)
 
             group.page_04_drift = page4
             session.commit()
 
-            return updated, skipped
+            return summary
 
         finally:
             session.close()
@@ -928,15 +948,13 @@ class Job3RecalPage(QWidget):
 
                 writer.writerow(["Stored Sample Measurements"])
 
-                all_elements = self.element_names
-
-                writer.writerow(["Sample"] + all_elements)
+                writer.writerow(["Sample"] + [ch["label"] for ch in self.channels])
 
                 for sample, values in self.sample_results.items():
                     row = [sample]
 
-                    for elem in all_elements:
-                        val = values.get(elem, "")
+                    for channel in self.channels:
+                        val = values.get(channel["ar_no"], "")
                         row.append(f"{float(val):.5f}" if val != "" else "")
 
                     writer.writerow(row)
@@ -991,13 +1009,14 @@ class Job3RecalPage(QWidget):
         for sample, values in self.sample_results.items():
             cells = f"<td>{sample}</td>"
 
-            for elem in self.element_names:
-                val = values.get(elem, "")
+            for channel in self.channels:
+                val = values.get(channel["ar_no"], "")
                 cells += f"<td>{float(val):.5f}</td>" if val != "" else "<td></td>"
 
             stored_rows.append(f"<tr>{cells}</tr>")
 
-        element_headers = "".join(f"<th>{e}</th>" for e in self.element_names)
+        element_headers = "".join(f"<th>{ch['label']}</th>" for ch in self.channels)
+        index_text = self.index_edit.text().strip() or "-"
 
         return f"""
         <html>
@@ -1011,7 +1030,7 @@ class Job3RecalPage(QWidget):
         </head>
         <body>
             <h1>SpectraSoft Job 3 Recalibration Report - {self.group_name}</h1>
-            <p><b>Date:</b> {timestamp}</p>
+            <p><b>Date:</b> {timestamp} &nbsp;&nbsp; <b>Index:</b> {index_text}</p>
             <h2>Stored Sample Measurements</h2>
             <table>
                 <tr><th>Sample</th>{element_headers}</tr>

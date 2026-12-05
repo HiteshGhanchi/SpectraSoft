@@ -31,10 +31,15 @@ class DriftJobTableTests(unittest.TestCase):
     def test_job3_table_displays_element_average(self):
         from ui.analysis.analysis_run_job3 import Job3RecalPage
 
+        from PyQt6.QtWidgets import QLabel, QTableWidget
+
         page = Job3RecalPage.__new__(Job3RecalPage)
-        page.element_names = ["Fe"]
-        page.results = [{"Fe": 0.75}]
-        page.table = __import__("PyQt6.QtWidgets", fromlist=["QTableWidget"]).QTableWidget()
+        page.channels = [{"ar_no": 1, "label": "Fe"}]
+        page.results = [{1: 0.75}]
+        page.table = QTableWidget()
+        page.status_label = QLabel()
+        page._current_sample_name = lambda: "A"
+        page._get_page4_rows = lambda: [{"ar_no": "1", "name": "Fe", "h_sample": "A"}]
 
         page._update_table()
 

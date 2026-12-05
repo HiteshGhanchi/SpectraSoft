@@ -49,6 +49,16 @@ def channel_display_name(entry: dict, fallback_index: int = 0) -> str:
     return f"ITG{itg}" if itg > 0 else f"Channel {fallback_index + 1}"
 
 
+def channel_labels(rows: Iterable[dict] | None) -> list[dict]:
+    """[{"ar_no": n, "label": name}] for each analytical row, in Page 3 order."""
+    labels = []
+    for index, entry in enumerate(normalized_channel_rows(rows)):
+        label = channel_display_name(entry, index)
+        if label:
+            labels.append({"ar_no": int(entry["ar_no"]), "label": label})
+    return labels
+
+
 def normalized_channel_rows(rows: Iterable[dict] | None) -> list[dict]:
     """Copy channel rows and add backward-compatible explicit AR numbers."""
     normalized = []
