@@ -167,7 +167,7 @@ class Job8RunPage(QWidget):
         outer_layout.addWidget(self.status_label)
 
         # ── ST Counter ───────────────────────────────────────────────────
-        self.st_counter = QLabel("ST No.: —")
+        self.st_counter = QLabel("Burn: —")
         self.st_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.st_counter.setStyleSheet("font:bold 9pt Arial; color:#555555;")
         outer_layout.addWidget(self.st_counter)
@@ -626,7 +626,7 @@ class Job8RunPage(QWidget):
             # the values filed from the previous set of burns.
             self.results = []
             self._filed = False
-            self.st_counter.setText("ST No.: \u2014")
+            self.st_counter.setText("Burn: \u2014")
             self._update_table()
 
         self.btn_start.setEnabled(False)
@@ -673,7 +673,7 @@ class Job8RunPage(QWidget):
 
         self.results.append(self._burn_from_result(results))
 
-        self.st_counter.setText(f"ST No.: {len(self.results)}")
+        self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
         self.progress_bar.setValue(100)
 
@@ -693,7 +693,7 @@ class Job8RunPage(QWidget):
             return
         self.results = []
         self._filed = False
-        self.st_counter.setText("ST No.: \u2014")
+        self.st_counter.setText("Burn: \u2014")
         self._update_table()
         self.status_label.setText("Ready. Press Start to measure the selected sample.")
 
@@ -727,7 +727,7 @@ class Job8RunPage(QWidget):
             if reply == QMessageBox.StandardButton.Yes:
                 self.results = []
                 self._filed = False
-                self.st_counter.setText("ST No.: \u2014")
+                self.st_counter.setText("Burn: \u2014")
                 self.sample_name.setEnabled(True)
                 self.n_spin.setEnabled(True)
                 self.index_edit.setEnabled(True)

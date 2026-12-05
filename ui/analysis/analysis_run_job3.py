@@ -192,7 +192,7 @@ class Job3RecalPage(QWidget):
         outer_layout.addWidget(self.recal_summary_label)
 
         # ── ST Counter ───────────────────────────────────────────────────
-        self.st_counter = QLabel("ST No.: —")
+        self.st_counter = QLabel("Burn: —")
         self.st_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.st_counter.setStyleSheet("font:bold 9pt Arial; color:#555555;")
         outer_layout.addWidget(self.st_counter)
@@ -711,7 +711,7 @@ class Job3RecalPage(QWidget):
 
         self.results.append(self._burn_from_result(results))
 
-        self.st_counter.setText(f"ST No.: {len(self.results)}")
+        self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
         self.progress_bar.setValue(100)
 
@@ -756,7 +756,7 @@ class Job3RecalPage(QWidget):
         if self.worker and self.worker.isRunning():
             return
         self.results = []
-        self.st_counter.setText("ST No.: \u2014")
+        self.st_counter.setText("Burn: \u2014")
         self._update_table()
 
     def _on_error(self, error_msg: str):
@@ -791,7 +791,7 @@ class Job3RecalPage(QWidget):
                 return
 
         self.results = []
-        self.st_counter.setText("ST No.: \u2014")
+        self.st_counter.setText("Burn: \u2014")
         self.sample_name.setEnabled(True)
         self.n_spin.setEnabled(True)
         self.index_edit.setEnabled(True)
@@ -813,7 +813,7 @@ class Job3RecalPage(QWidget):
         self.results = []
         self.sample_results = {}
         self.result_table.hide()
-        self.st_counter.setText("ST No.: \u2014")
+        self.st_counter.setText("Burn: \u2014")
         self.sample_name.setEnabled(True)
         self.n_spin.setEnabled(True)
         self.index_edit.setEnabled(True)
