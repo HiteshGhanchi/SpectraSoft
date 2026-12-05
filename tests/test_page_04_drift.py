@@ -1,0 +1,143 @@
+import os
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
+
+from ui.anainf.page_04_drift import (
+    DriftCorrectionPage,
+    merge_drift_rows,
+    number_is_valid,
+)
+
+_APP = QApplication.instance() or QApplication([])
+
+
+def fresh(ar, itg, name, anchor=False):
+    star = "*" if anchor else ""
+    return {
+        "ar_no": str(ar), "itg": str(itg), "name": name,
+        "h_sample": star, "l_sample": star, "k_sample": star,
+        "h_target": "0.00000", "l_target": "0.00000", "k_target": "0.00000",
+        "alpha": "1.0000", "beta": "0.00000", "k_coeff": "1.0000",
+    }
+
+
+def saved(itg, name, **values):
+    row = fresh(0, itg, name)
+    row.update(values)
+    return row
+
+
+class MergeDriftRowsTests(unittest.TestCase):
+    def test_entered_values_survive_a_rename_and_reorder(self):
+        old = [saved(2, "C", h_sample="A", h_target="0.50000"),
+               saved(3, "SI", alpha="1.2000")]
+        new = [fresh(1, 3, "Si"), fresh(2, 2, "Carbon")]
+
+        merged = merge_drift_rows(old, new)
+
+        self.assertEqual([r["name"] for r in merged], ["Si", "Carbon"])
+        self.assertEqual(merged[0]["alpha"], "1.2000")
+        self.assertEqual(merged[1]["h_sample"], "A")
+        self.assertEqual(merged[1]["h_target"], "0.50000")
+        self.assertEqual([r["ar_no"] for r in merged], ["1", "2"])
+
+    def test_new_channel_gets_defaults_and_removed_channel_is_dropped(self):
+        old = [saved(2, "C", h_sample="A"), saved(3, "SI", h_sample="B")]
+        new = [fresh(1, 2, "C"), fresh(2, 9, "NI")]
+
+        merged = merge_drift_rows(old, new)
+
+        self.assertEqual([r["itg"] for r in merged], ["2", "9"])
+        self.assertEqual(merged[0]["h_sample"], "A")
+        self.assertEqual(merged[1]["h_sample"], "")
+        self.assertEqual(merged[1]["alpha"], "1.0000")
+
+    def test_channel_listed_twice_takes_saved_rows_in_order(self):
+        old = [saved(4, "MN", h_sample="X"), saved(4, "MN", h_sample="Y")]
+        new = [fresh(1, 4, "MN"), fresh(2, 4, "MN")]
+
+        merged = merge_drift_rows(old, new)
+
+        self.assertEqual([r["h_sample"] for r in merged], ["X", "Y"])
+
+    def test_rows_saved_without_itg_are_matched_by_name(self):
+        legacy = fresh(1, "", "C")
+        legacy.pop("itg")
+        legacy["h_sample"] = "A"
+
+        merged = merge_drift_rows([legacy], [fresh(1, 2, "C")])
+
+        self.assertEqual(merged[0]["h_sample"], "A")
+        self.assertEqual(merged[0]["itg"], "2")
+
+    def test_internal_standard_row_is_forced_to_the_manual_values(self):
+        old = [saved(1, "FE", h_sample="A", alpha="2.0000")]
+
+        merged = merge_drift_rows(old, [fresh(1, 1, "FE", anchor=True)])
+
+        self.assertEqual(merged[0]["h_sample"], "*")
+        self.assertEqual(merged[0]["alpha"], "1.0000")
+
+    def test_star_is_cleared_when_channel_is_no_longer_internal_standard(self):
+        old = [saved(1, "FE", h_sample="*", l_sample="*", k_sample="*")]
+
+        merged = merge_drift_rows(old, [fresh(1, 1, "FE")])
+
+        self.assertEqual(
+            [merged[0]["h_sample"], merged[0]["l_sample"], merged[0]["k_sample"]],
+            ["", "", ""],
+        )
+
+    def test_without_page_3_rows_saved_rows_are_kept(self):
+        old = [saved(2, "C", h_sample="A")]
+
+        self.assertEqual(merge_drift_rows(old, [])[0]["h_sample"], "A")
+
+
+class NumberCheckTests(unittest.TestCase):
+    def test_number_is_valid(self):
+        for good in ("", "  ", "0", "1.5", "-0.25", "1e-3"):
+            self.assertTrue(number_is_valid(good), good)
+        for bad in ("abc", "1,5", "nan", "inf", "1.2.3"):
+            self.assertFalse(number_is_valid(bad), bad)
+
+    def _page_with_table(self, values):
+        page = DriftCorrectionPage.__new__(DriftCorrectionPage)
+        page.table = QTableWidget(len(values), len(DriftCorrectionPage.HEADERS))
+        for row, cells in enumerate(values):
+            for col, text in cells.items():
+                page.table.setItem(row, col, QTableWidgetItem(text))
+        return page
+
+    def test_invalid_cells_are_reported_by_ar_no_and_column(self):
+        P = DriftCorrectionPage
+        page = self._page_with_table([
+            {P.COL_AR: "1", P.COL_ALPHA: "1.0000"},
+            {P.COL_AR: "2", P.COL_H_TARGET: "abc", P.COL_K_COEFF: "x"},
+        ])
+
+        self.assertEqual(
+            page._invalid_number_cells(),
+            [("2", "H Target"), ("2", "k")],
+        )
+
+    def test_save_is_blocked_with_a_warning_for_a_bad_number(self):
+        P = DriftCorrectionPage
+        page = self._page_with_table([{P.COL_AR: "1", P.COL_BETA: "oops"}])
+        shown = []
+        page._show_msg = lambda *args: shown.append(args)
+        page._save = lambda: shown.append("saved")
+
+        page._on_ok()
+
+        self.assertEqual(len(shown), 1)
+        self.assertNotEqual(shown[0], "saved")
+        self.assertIn("AR-No. 1: β", shown[0][1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,6 +33,69 @@ from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 
 
+USER_ROW_KEYS = (
+    "h_sample", "l_sample", "k_sample",
+    "h_target", "l_target", "k_target",
+    "alpha", "beta", "k_coeff",
+)
+
+
+def number_is_valid(text) -> bool:
+    """True for an empty cell (the default is used) or a finite number."""
+    raw = str(text or "").strip()
+    if raw == "":
+        return True
+    try:
+        value = float(raw)
+    except ValueError:
+        return False
+    return value == value and value not in (float("inf"), float("-inf"))
+
+
+def merge_drift_rows(saved_rows: list, fresh_rows: list) -> list:
+    """Page 4 rows for the channels Page 3 lists now, keeping what was entered.
+
+    fresh_rows come from Page 3 (AR-No., NAME and neutral defaults). Saved
+    entries are matched by channel (ITG) number, so adding, removing, renaming
+    or reordering channels on Page 3 never moves a drift value onto another
+    channel. Rows saved before the ITG was stored are matched by NAME instead.
+    A channel listed twice (channel skip) takes its saved rows in order.
+    """
+    if not fresh_rows:
+        return [dict(row) for row in saved_rows or []]
+
+    by_itg: dict[str, list] = {}
+    by_name: dict[str, list] = {}
+    for row in saved_rows or []:
+        itg = str(row.get("itg", "")).strip()
+        if itg:
+            by_itg.setdefault(itg, []).append(row)
+        else:
+            by_name.setdefault(str(row.get("name", "")).strip(), []).append(row)
+
+    merged = []
+    for fresh in fresh_rows:
+        itg = str(fresh.get("itg", "")).strip()
+        name = str(fresh.get("name", "")).strip()
+        candidates = by_itg.get(itg) or by_name.get(name) or []
+        saved = candidates.pop(0) if candidates else None
+
+        if fresh.get("h_sample") == "*":
+            # Internal standard: the manual fixes these values (5.7 note).
+            merged.append(dict(fresh))
+            continue
+
+        row = dict(fresh)
+        if saved is not None:
+            for key in USER_ROW_KEYS:
+                row[key] = saved.get(key, fresh[key])
+        for key in ("h_sample", "l_sample", "k_sample"):
+            if str(row[key]).strip() == "*":
+                row[key] = ""  # no longer an internal standard
+        merged.append(row)
+    return merged
+
+
 class DriftCorrectionPage(QWidget):
 
     COL_AR = 0
@@ -70,6 +133,7 @@ class DriftCorrectionPage(QWidget):
         self.group_id = group_id
         self.group_name = group_name
         self._updating_table = False
+        self._row_itgs: list[str] = []
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -389,6 +453,7 @@ class DriftCorrectionPage(QWidget):
 
                 rows.append({
                     "ar_no": str(idx + 1),
+                    "itg": itg,
                     "name": display_name,
 
                     # Optional sample names.
@@ -421,6 +486,7 @@ class DriftCorrectionPage(QWidget):
         self._updating_table = True
 
         self.table.setRowCount(len(rows))
+        self._row_itgs = [str(row.get("itg", "")) for row in rows]
 
         for row_idx, row_data in enumerate(rows):
             self._set_cell(row_idx, self.COL_AR, str(row_data.get("ar_no", row_idx + 1)))
@@ -485,6 +551,7 @@ class DriftCorrectionPage(QWidget):
 
         for row in range(self.table.rowCount()):
             row_data = {
+                "itg": self._row_itgs[row] if row < len(self._row_itgs) else "",
                 "ar_no": self._cell_text(row, self.COL_AR),
                 "name": self._cell_text(row, self.COL_NAME),
                 "h_sample": self._upper_text(self._cell_text(row, self.COL_H)),
@@ -547,6 +614,33 @@ class DriftCorrectionPage(QWidget):
         except ValueError:
             return default
 
+    NUMBER_COLUMNS = (
+        COL_H_TARGET, COL_L_TARGET, COL_K_TARGET,
+        COL_ALPHA, COL_BETA, COL_K_COEFF,
+    )
+
+    def _invalid_number_cells(self) -> list:
+        """(AR-No., column title) for every target/coefficient that is not a number."""
+        bad = []
+        for row in range(self.table.rowCount()):
+            for col in self.NUMBER_COLUMNS:
+                if not number_is_valid(self._cell_text(row, col)):
+                    bad.append((self._cell_text(row, self.COL_AR), self.HEADERS[col]))
+        return bad
+
+    def _validate(self) -> bool:
+        bad = self._invalid_number_cells()
+        if not bad:
+            return True
+        listing = "\n".join(f"AR-No. {ar}: {title}" for ar, title in bad[:10])
+        more = f"\n... and {len(bad) - 10} more" if len(bad) > 10 else ""
+        self._show_msg(
+            "Drift Correction",
+            "These cells must be numbers (or left empty):\n" + listing + more,
+            QMessageBox.Icon.Warning,
+        )
+        return False
+
     def _save(self):
         data = self._collect()
 
@@ -572,7 +666,9 @@ class DriftCorrectionPage(QWidget):
                 data = g.page_04_drift
 
                 if isinstance(data, dict) and isinstance(data.get("rows"), list):
-                    self._populate_table(data["rows"])
+                    self._populate_table(
+                        merge_drift_rows(data["rows"], self._rows_from_page3())
+                    )
                     return
 
         finally:
@@ -635,11 +731,15 @@ class DriftCorrectionPage(QWidget):
     # =========================================================================
 
     def _on_ok(self):
+        if not self._validate():
+            return
         self._save()
         self._load()
         self._show_msg("Saved", "Drift correction data saved successfully.")
 
     def _on_next(self):
+        if not self._validate():
+            return
         self._save()
 
         try:
@@ -651,6 +751,8 @@ class DriftCorrectionPage(QWidget):
             self._show_msg("Next Page", "Page 5 is not built yet.")
 
     def _on_pre(self):
+        if not self._validate():
+            return
         self._save()
 
         from ui.anainf.page_02_attenuator import AttenuatorPage
