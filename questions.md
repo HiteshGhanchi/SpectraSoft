@@ -226,3 +226,25 @@ asks the question in plain words.
 1. Should the correction be applied to each section before the merge (low section with its
    own coefficient, high section with its own)?
 2. When both D and L are registered for one element, is the equation above exactly the order used?
+
+---
+
+## Q11. Are AC and MC both applied to one result, and which row serves a channel skip?
+
+**Where:** Page 7 (manual 5.10) and the content analysis.
+
+**What the manual says**
+- AC = Ct - C0 (additive) and MC = Ct / C0 (multiplicative) are two ways of correcting
+  the same difference.
+- The analysis text reads "C > Ct then C_AC = C + AC" and "C > Ct then C_MC = C x MC".
+  The second condition looks like a misprint.
+
+**What the software does now**
+- It applies both to every result: C x MC + AC. With real values for both this corrects twice.
+- Job 4 files AC and MC and Page 7 keeps one row per AR. For a channel-skip pair the
+  software uses the first row for the merged result.
+
+**Questions**
+1. Is the result C + AC for one side of the target and C x MC for the other (which side)?
+   Or should only one of the two be used?
+2. For a channel-skip pair, which row's AC and MC apply to the merged result?

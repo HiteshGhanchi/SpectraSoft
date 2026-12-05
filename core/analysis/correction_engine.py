@@ -536,8 +536,9 @@ class CorrectionEngine:
         for row in rows:
             name = str(row.get("name", "")).strip()
 
-            if name:
-                lookup[self._canonical_key(name)] = row
+            key = self._canonical_key(name)
+            if key and key not in lookup:
+                lookup[key] = row  # channel-skip pair: the first row serves the merged value
 
         return lookup
 
