@@ -4,7 +4,7 @@ Always visible. Selecting a group loads the page on the right.
 """
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QFrame, QInputDialog, QMessageBox, QLineEdit, QDialog, QHBoxLayout)
+    QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QFrame, QMessageBox, QLineEdit, QDialog, QHBoxLayout)
 from PyQt6.QtCore import Qt
 
 from core.persistence.database import get_session
@@ -68,7 +68,6 @@ class GroupPanel(QWidget):
         for label, slot in [
             ("New", self._on_new),
             ("Delete", self._on_delete),
-            ("Copy", self._on_wc_copy),
         ]:
             btn = QPushButton(label)
             btn.setObjectName("navigationAction")
@@ -271,67 +270,5 @@ class GroupPanel(QWidget):
             self._populate_list(self._all_groups)
             self.main_window._show_home_content()
 
-        finally:
-            session.close()
-
-    def _on_wc_copy(self):
-        gid, name = self._selected()
-        if gid is None:
-            QMessageBox.warning(
-                self,
-                "Warning",
-                "Please select a source group first."
-            )
-            return
-
-        # Get list of other groups (sorted alphabetically)
-        session = get_session()
-        try:
-            dest_names = [
-                g.name
-                for g in session.query(AnalyticalGroup).order_by(
-                    AnalyticalGroup.name
-                ).all()
-                if g.id != gid
-            ]
-        finally:
-            session.close()
-
-        if not dest_names:
-            QMessageBox.information(
-                self,
-                "Copy",
-                "No other groups to copy to."
-            )
-            return
-
-        # Select destination
-        dest_name, ok = QInputDialog.getItem(
-            self,
-            "Copy",
-            f"Copy working curve coefficients FROM '{name}' TO:",
-            dest_names,
-            0,
-            False
-        )
-        if not ok:
-            return
-
-        # Perform copy
-        session = get_session()
-        try:
-            src = session.get(AnalyticalGroup, gid)
-            dst = session.query(AnalyticalGroup).filter_by(
-                name=dest_name
-            ).first()
-
-            if src and dst:
-                dst.page_07_working_curve = src.page_07_working_curve
-                session.commit()
-                QMessageBox.information(
-                    self,
-                    "Done",
-                    f"Copied WC coefficients from '{name}' to '{dest_name}'."
-                )
         finally:
             session.close()

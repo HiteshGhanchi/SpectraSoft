@@ -120,9 +120,9 @@ Found by reading code:
   → Chapter 0, Task 4.
 - Only Job X and Job Y save a result row. Jobs 2–8 and ATT adjustment keep no
   history of their burns. → Chapter 0, Tasks 5–6, then each chapter.
-- "Copy group" (`ui/anainf/group_panel.py:329`) copies `page_07_working_curve`,
-  which is not a column. It reports success and copies nothing. → Chapter 0,
-  Task 2 and Chapter 7.
+- "Copy group" copied `page_07_working_curve`, which is not a column, so it
+  reported success and copied nothing. The button was removed (2026-12-05) until
+  sir says what 5.17 should copy (manual lines 1158 and 1261 disagree). → Chapter 7.
 - Job Selection says only Jobs 2, 3, 5, 6, 7, 8 are available; Jobs 4, X, Y
   may be unfinished. → Chapters 7, 8.
 - No tests reference Job Selection, Jobs 4–7, X, Y, the Chemical Standards
@@ -284,7 +284,7 @@ Confirm the real database was not touched: `core/data.db` (if it exists) has the
   `ui/regression/chemical_standards_page.py:521`,
   `ui/analysis/analysis_run_job2.py:711,769`, `job3.py:827,898`,
   `job4.py:772,839`, `job7.py:675,727`, `job8.py:696,710` (read line, write line),
-  `core/adjustment/service.py:147`, `ui/anainf/group_panel.py:329`
+  `core/adjustment/service.py:147`
 - Test: `tests/test_group_pages.py`
 
 **Interfaces:**
@@ -335,8 +335,9 @@ existing repository tests do.
 
 - [ ] **Step 3: Implement `group_pages.py`**, then replace every write site
   listed above. In Jobs 2/3/4/7/8 read with `load_group_page` and write with
-  `store_group_page`. `group_panel.py` copy action calls `copy_group_pages`
-  (all fields — manual 5.17 copies the whole analytical information).
+  `store_group_page`. (The group-panel Copy button is removed for now; when sir
+  confirms what 5.17 copies, add `copy_group_pages` and bring the button back
+  with an overwrite confirmation.)
 
 - [ ] **Step 4: Run** `pytest -q` → all pass; guard test reports no offenders.
 
@@ -827,7 +828,7 @@ purity (page 9), 5.14 standard values / product specs, 5.15 R control,
 5.16 special formula, 5.17 copy analytical information, 5.19 histogram control
 **Code:** `ui/anainf/page_07_master.py`, `page_08_display.py`,
 `page_09_purity.py`, `page_10_result_settings.py`,
-`ui/analysis/analysis_run_job4.py`, `ui/anainf/group_panel.py` (copy)
+`ui/analysis/analysis_run_job4.py`, `ui/anainf/group_panel.py` (Copy, removed for now)
 **Depends on:** Chapter 6
 
 ### Story
