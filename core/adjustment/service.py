@@ -10,6 +10,7 @@ from import_data.constants import (
     ATTENUATOR_MAX_VALUE,
     ATTENUATOR_MIN_VALUE,
 )
+from core.hardware.page1_timing import page1_ms, page1_seconds
 from core.hardware.sequence_engine import SequenceEngine
 from core.persistence.models import AnalyticalGroup
 
@@ -53,11 +54,11 @@ def is_in_target(intensity: float) -> bool:
 
 
 def group_integration_ms(group_condition: dict, seq) -> int:
-    """Integration time Page 1 sets for one sequence, in milliseconds."""
-    try:
-        value = int((group_condition or {}).get(f"integ_seq{seq}", 0) or 0)
-    except (TypeError, ValueError):
-        value = 0
+    """Integration time Page 1 sets for one sequence, in milliseconds.
+
+    Page 1 stores it in units of 0.1 s (manual 5.4); see page1_timing.
+    """
+    value = page1_ms((group_condition or {}).get(f"integ_seq{seq}", 0))
     if value <= 0:
         raise ValueError(
             f"Page 1 has no integration time for SEQ {seq}. "
@@ -162,10 +163,10 @@ class AttenuatorAdjustmentRunner:
             if not self.controller.reset():
                 raise RuntimeError("Instrument reset failed")
 
-            purge_sec = float(group_condition.get("purge_seq1", 0) or 0)
+            purge_sec = page1_seconds(group_condition.get("purge_seq1", 0))
             source_selection = group_condition.get(f"source_seq{seq}", "9: Normal Spark")
             source_code = SequenceEngine._source_code_from_selection(source_selection)
-            preburn_ms = int(group_condition.get(f"preburn_seq{seq}", 0) or 0)
+            preburn_ms = page1_ms(group_condition.get(f"preburn_seq{seq}", 0))
 
             if not self.controller.argon_purge(purge_sec):
                 raise RuntimeError("Argon purge failed")

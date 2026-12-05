@@ -182,10 +182,10 @@ class HardwareAbstractionTests(unittest.TestCase):
         transport = ADCTransport()
         engine = SequenceEngine(UARTSpectrometerController(transport))
         page1 = {
-            "purge_seq1": "1",
+            "purge_seq1": "10",
             "source_seq1": "9: Normal Spark",
-            "preburn_seq1": "200",
-            "integ_seq1": "300",
+            "preburn_seq1": "2",
+            "integ_seq1": "3",
             "integ_seq2": "0",
             "integ_seq3": "0",
             "clean_value": "0",

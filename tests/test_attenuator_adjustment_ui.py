@@ -30,7 +30,7 @@ class AttenuatorAdjustmentUITests(unittest.TestCase):
                 "purge_seq1": "1",
                 "source_seq1": "B: Normal Spark",
                 "preburn_seq1": "25",
-                "integ_seq1": "300",
+                "integ_seq1": "30",
             },
             page_03_channel=[{"itg": "3", "ele": "C", "seq": "1", "ise_ref": 0}],
             page_02_attenuator={"rows": [{"itg_no": 3, "element": "C", "wavelength": "193.0", "att_value": 7}]},
@@ -51,7 +51,7 @@ class AttenuatorAdjustmentUITests(unittest.TestCase):
 
         self.assertEqual([channel["itg"] for channel in context["channels"]], [3])
         self.assertEqual(context["channels"][0]["att_value"], 7)
-        self.assertEqual(context["channels"][0]["group_integration_ms"], 300)
+        self.assertEqual(context["channels"][0]["group_integration_ms"], 3000)
         self.assertEqual(context["channels"][0]["source"], "B: Normal Spark")
         self.assertNotIn("preset", context)
 

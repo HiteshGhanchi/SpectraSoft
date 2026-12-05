@@ -6,6 +6,7 @@ from typing import Callable, Dict, List, Optional
 from import_data.constants import DEFAULT_SOURCE_CODE, SOURCE_CODE_MAX, SOURCE_CODE_MIN
 from core.analysis.channel_identity import channel_display_name
 from core.hardware.interfaces.spectrometer import SpectrometerController
+from core.hardware.page1_timing import page1_ms, page1_seconds
 
 
 class SequenceEngine:
@@ -98,7 +99,7 @@ class SequenceEngine:
         time.sleep(0.3)
 
         seq_keys = {"1": "seq1", "2": "seq2", "3": "seq3"}
-        purge_sec = float(page1_data.get("purge_seq1", 3))
+        purge_sec = page1_seconds(page1_data.get("purge_seq1", 30))
 
         for seq_num, seq_key in seq_keys.items():
             self._progress(f"Sequence {seq_num}...", 10 + int(seq_num) * 20)
@@ -107,8 +108,8 @@ class SequenceEngine:
                 f"source_{seq_key}", f"{DEFAULT_SOURCE_CODE:X}: Normal Spark"
             )
             source_code = self._source_code_from_selection(source_selection)
-            preburn_ms = int(page1_data.get(f"preburn_{seq_key}", 200))
-            integ_ms = int(page1_data.get(f"integ_{seq_key}", 300))
+            preburn_ms = page1_ms(page1_data.get(f"preburn_{seq_key}", 2))
+            integ_ms = page1_ms(page1_data.get(f"integ_{seq_key}", 3))
 
             if integ_ms == 0:
                 self._progress(f"SEQ{seq_num} skipped (integ=0)", 10 + int(seq_num) * 20)
@@ -135,7 +136,7 @@ class SequenceEngine:
                 return all_results
             time.sleep(0.2)
 
-        clean_ms = int(page1_data.get("clean_value", 0))
+        clean_ms = page1_ms(page1_data.get("clean_value", 0))
         self.execute_clean(clean_ms)
         time.sleep(0.2)
 

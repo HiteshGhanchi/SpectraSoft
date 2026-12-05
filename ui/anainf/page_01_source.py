@@ -4,13 +4,16 @@ SpectraSoft — Page 1: Analytical Condition
 This page defines the physical parameters for the excitation source and the
 sequence of the burn process for an analytical group.
 
-Fields:
-- Purge: Argon flush time (in 0.1 sec units)
+Fields (manual 5.4, Figure 5):
+- Purge: Argon flush time, entered in x0.1 sec
 - SEQ1/SEQ2/SEQ3 Source: Spark type for each sequence (dropdown from Source Codes)
-- SEQ1/SEQ2/SEQ3 Preburn: Pre-spark time to homogenize sample (in 0.1 sec units)
-- SEQ1/SEQ2/SEQ3 Integ: Integration/measurement window (in 0.1 sec units)
+- SEQ1/SEQ2/SEQ3 Preburn: Pre-spark time to homogenize sample, x0.1 sec
+- SEQ1/SEQ2/SEQ3 Integ: Integration/measurement window, x0.1 sec
 - Clean Source: Spark type for cleaning (dropdown from Source Codes)
-- Clean: Cleaning spark time (in 0.1 sec units)
+- Clean: Cleaning spark time, x0.1 sec
+
+Stored values stay in x0.1 sec units; core/hardware/page1_timing.py converts
+them to real time for the burn sequence and ATT adjustment.
 
 Rules:
 - Purge applies only to SEQ1 (SEQ2 and SEQ3 are read-only)
@@ -19,25 +22,26 @@ Rules:
 - Source is editable for SEQ1, SEQ2, SEQ3, and Clean
 - All values are stored in the page_01_source JSON field
 
-Source Types (from Source Codes table):
+Source codes (hex, from the Source Codes table, manual 11.6):
   - 9: Normal Spark (standard for most elements)
-  - 3: Combined Spark (for trace elements like P, S)
-  - 4: Oscillation Spark (for gray cast iron)
-  - 5: High Power Spark (for carbon in steel)
-  - 6: Cleaning Spark (reverse polarity cleaning)
+  - 8: Combined Spark (for trace elements like P, S)
+  - F: Oscillation Spark (for gray cast iron)
+  - A: High Power Spark (for carbon in steel)
+  - C: Cleaning Spark (reverse polarity cleaning)
+  - 0: Fatigue Lamp
 
 Saved JSON example:
 {
-    "purge_seq1": "3",
+    "purge_seq1": "30",
     "source_seq1": "9: Normal Spark",
-    "source_seq2": "2: High Power Spark",
+    "source_seq2": "A: High Power Spark",
     "source_seq3": "0: Fatigue Lamp",
-    "source_clean": "5: Cleaning Spark",
-    "preburn_seq1": "200",
-    "preburn_seq2": "200",
+    "source_clean": "C: Cleaning Spark",
+    "preburn_seq1": "30",
+    "preburn_seq2": "10",
     "preburn_seq3": "0",
-    "integ_seq1": "300",
-    "integ_seq2": "23",
+    "integ_seq1": "40",
+    "integ_seq2": "30",
     "integ_seq3": "0",
     "clean_value": "0"
 }
@@ -51,6 +55,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
+from core.hardware.page1_timing import PAGE1_TIME_UNIT_LABEL
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup, SourceCode
 
@@ -164,7 +169,7 @@ class SourceConditionPage(QWidget):
         # Column Sizes 
         col_label = 70       # Row labels
         col_seq = 165        # Each sequence column
-        col_unit = 50        # Unit column
+        col_unit = 70        # Unit column
         row_h = 30
 
         # Helper: Blue Header Label
@@ -298,7 +303,7 @@ class SourceConditionPage(QWidget):
         grid.addWidget(ro(), 1, 2)
         grid.addWidget(ro(), 1, 3)
         grid.addWidget(ro(), 1, 4)
-        grid.addWidget(unit("Sec."), 1, 5)
+        grid.addWidget(unit(PAGE1_TIME_UNIT_LABEL), 1, 5)
 
         # ROW 2: Source
         grid.addWidget(row_lbl("Source"), 2, 0)
@@ -321,7 +326,7 @@ class SourceConditionPage(QWidget):
         grid.addWidget(self._pb2, 3, 2)
         grid.addWidget(self._pb3, 3, 3)
         grid.addWidget(ro(), 3, 4)
-        grid.addWidget(unit("Sec."), 3, 5)
+        grid.addWidget(unit(PAGE1_TIME_UNIT_LABEL), 3, 5)
 
         # ROW 4: Integ
         grid.addWidget(row_lbl("Integ."), 4, 0)
@@ -332,7 +337,7 @@ class SourceConditionPage(QWidget):
         grid.addWidget(self._ig2, 4, 2)
         grid.addWidget(self._ig3, 4, 3)
         grid.addWidget(ro(), 4, 4)
-        grid.addWidget(unit("Sec."), 4, 5)
+        grid.addWidget(unit(PAGE1_TIME_UNIT_LABEL), 4, 5)
 
         # ROW 5: Clean
         grid.addWidget(row_lbl("Clean"), 5, 0)
@@ -341,7 +346,7 @@ class SourceConditionPage(QWidget):
         grid.addWidget(ro(), 5, 3)
         self._clean = edit("0")
         grid.addWidget(self._clean, 5, 4)
-        grid.addWidget(unit("Sec."), 5, 5)
+        grid.addWidget(unit(PAGE1_TIME_UNIT_LABEL), 5, 5)
 
         # Wrap the table in a horizontal layout to prevent it from stretching
         table_wrapper = QHBoxLayout()

@@ -126,7 +126,7 @@ class AttenuatorAdjustmentServiceTests(unittest.TestCase):
                 "purge_seq1": "1",
                 "source_seq1": "B: Normal Spark",
                 "preburn_seq1": "25",
-                "integ_seq1": "15000",
+                "integ_seq1": "150",
             },
             {"itg": 3, "ele": "C", "seq": "1"},
             22,
@@ -136,7 +136,7 @@ class AttenuatorAdjustmentServiceTests(unittest.TestCase):
         self.assertEqual(reading.att_value, 22)
         self.assertAlmostEqual(reading.intensity, 2048 / ADC_MAX_VALUE)
         self.assertEqual(controller.calls[0], ("set_attenuator", 3, 22))
-        self.assertIn(("prespark", 0xB, 25), controller.calls)
+        self.assertIn(("prespark", 0xB, 2500), controller.calls)
         # Integration time comes from the group's Page 1, not a unit preset.
         self.assertIn(("integrate", 15000, [{"itg": 3, "ele": "C"}]), controller.calls)
 
@@ -146,7 +146,7 @@ class AttenuatorAdjustmentServiceTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             runner.measure_once(
-                {"purge_seq1": "1", "source_seq1": "1: Normal", "preburn_seq1": "25", "integ_seq1": "4000"},
+                {"purge_seq1": "1", "source_seq1": "1: Normal", "preburn_seq1": "25", "integ_seq1": "40"},
                 {"itg": 3, "ele": "C", "seq": "1"},
                 22,
             )
@@ -159,7 +159,7 @@ class AttenuatorAdjustmentServiceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "Page 1 has no integration time for SEQ 2"):
             runner.measure_once(
-                {"purge_seq1": "1", "integ_seq1": "4000", "integ_seq2": "0"},
+                {"purge_seq1": "1", "integ_seq1": "40", "integ_seq2": "0"},
                 {"itg": 3, "ele": "C", "seq": "2"},
                 22,
             )
@@ -167,7 +167,7 @@ class AttenuatorAdjustmentServiceTests(unittest.TestCase):
         self.assertEqual(controller.calls, [])
 
     def test_group_integration_ms_reads_page1_sequence(self):
-        self.assertEqual(group_integration_ms({"integ_seq3": "15000"}, "3"), 15000)
+        self.assertEqual(group_integration_ms({"integ_seq3": "150"}, "3"), 15000)
 
     def test_target_band_is_manual_0_5_to_0_6(self):
         self.assertTrue(is_in_target(0.5))

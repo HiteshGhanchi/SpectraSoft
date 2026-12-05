@@ -28,6 +28,7 @@ from core.adjustment.service import (
     validate_adjustment_channel,
 )
 from core.hardware.factory import create_spectrometer_controller
+from core.hardware.page1_timing import page1_ms
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup, MasterElement
 from ui.adjustment.adjustment_graph import AdjustmentGraphWidget
@@ -76,10 +77,7 @@ def load_adjustment_context(session, group_id: int) -> dict:
         channel = channel_by_itg.get(int(element.itg_no), {})
         seq = str(channel.get("seq", ""))
         condition = group.page_01_source or {}
-        try:
-            group_integration_ms = int(condition.get(f"integ_seq{seq}", 0) or 0)
-        except (TypeError, ValueError):
-            group_integration_ms = 0
+        group_integration_ms = page1_ms(condition.get(f"integ_seq{seq}", 0))
         channels.append(
             {
                 "itg": int(element.itg_no),
