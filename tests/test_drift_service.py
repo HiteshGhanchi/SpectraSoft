@@ -7,6 +7,7 @@ from core.analysis.drift_service import (
     file_target_values,
     file_target_values_by_ar,
     normalize_drift_row,
+    recalibrate_one_point,
     recalibrate_two_point,
     rows_matching_sample,
     target_fill_state,
@@ -166,6 +167,52 @@ class TwoPointRecalibrationTests(unittest.TestCase):
         for row in rows:
             self.assertEqual(row["alpha"], "1.0000")
             self.assertEqual(row["k_coeff"], "1.2345")
+
+
+class OnePointRecalibrationTests(unittest.TestCase):
+    def _row(self, ar, name, k="K1", k_target="12", alpha="2.0000", beta="-1.00000", **extra):
+        row = {"ar_no": str(ar), "name": name, "k_sample": k, "k_target": k_target,
+               "alpha": alpha, "beta": beta, "k_coeff": "1.0000"}
+        row.update(extra)
+        return row
+
+    def test_k_follows_the_manual_formula_and_keeps_alpha_and_beta(self):
+        rows = [self._row(2, "C")]
+
+        result = recalibrate_one_point(rows, {"K1": {2: 4.0}})
+
+        # k = 12 / (2 * 4 - 1) = 12 / 7
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(rows[0]["k_coeff"], f"{12 / 7:.4f}")
+        self.assertEqual(rows[0]["alpha"], "2.0000")
+        self.assertEqual(rows[0]["beta"], "-1.00000")
+
+    def test_channels_sharing_a_name_use_their_own_intensities(self):
+        rows = [self._row(4, "MN", alpha="1.0000", beta="0.00000"),
+                self._row(5, "MN", alpha="1.0000", beta="0.00000")]
+
+        recalibrate_one_point(rows, {"K1": {4: 6.0, 5: 3.0}})
+
+        self.assertEqual(rows[0]["k_coeff"], "2.0000")
+        self.assertEqual(rows[1]["k_coeff"], "4.0000")
+
+    def test_unfinished_rows_keep_k_and_report_why(self):
+        rows = [
+            self._row(1, "FE", k="*"),
+            self._row(2, "C", k="X"),
+            self._row(3, "SI", k_target="0.00000"),
+            self._row(4, "MN", alpha="1.0000", beta="-5.00000"),
+            self._row(5, "P"),
+        ]
+
+        result = recalibrate_one_point(rows, {"K1": {3: 4.0, 4: 5.0}})
+
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(result["skipped"], {
+            "not_registered": 1, "not_measured": 1, "targets_not_filed": 1,
+            "corrected_zero": 1, "no_value": 1,
+        })
+        self.assertTrue(all(r["k_coeff"] == "1.0000" for r in rows))
 
 
 if __name__ == "__main__":

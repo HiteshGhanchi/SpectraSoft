@@ -203,6 +203,81 @@ def recalibrate_two_point(rows: list[dict], samples: dict) -> dict:
     return {"updated": updated, "skipped": skipped, "details": details}
 
 
+ONE_POINT_SKIP_REASONS = {
+    "not_registered": "no K sample registered (or internal standard)",
+    "not_measured": "K sample not measured yet",
+    "no_value": "channel has no measured value",
+    "targets_not_filed": "K target not filed (run Job 8 first)",
+    "corrected_zero": "corrected intensity (alpha x I + beta) is zero",
+}
+
+
+def recalibrate_one_point(rows: list[dict], samples: dict) -> dict:
+    """Manual 9.5: file k for every row whose K sample was measured.
+
+    samples maps an uppercase sample name to {AR number: average intensity}.
+    k = K Target / (alpha x I + beta), using the alpha and beta already on
+    Page 4, which are not changed. Rows that cannot be calculated keep their
+    previous k (note 1).
+
+    Returns {"updated": n, "skipped": {reason: count}, "details": [...]}, where
+    each detail has ar_no, name, k_sample, i_k, alpha, beta, k, status.
+    """
+    updated = 0
+    skipped: dict[str, int] = {}
+    details = []
+
+    for row in rows or []:
+        ar_no = _ar_number(row)
+        name = str(row.get("name", "")).strip()
+        k_sample = str(row.get("k_sample", "")).strip().upper()
+        detail = {
+            "ar_no": ar_no, "name": name, "k_sample": k_sample,
+            "i_k": None, "alpha": None, "beta": None, "k": None, "status": "",
+        }
+
+        def skip(reason: str):
+            skipped[reason] = skipped.get(reason, 0) + 1
+            detail["status"] = reason
+            details.append(detail)
+
+        if not k_sample or k_sample == "*":
+            skip("not_registered")
+            continue
+        if k_sample not in samples:
+            skip("not_measured")
+            continue
+        if ar_no is None or ar_no not in samples[k_sample]:
+            skip("no_value")
+            continue
+
+        try:
+            i_k = float(samples[k_sample][ar_no])
+            k_target = float(str(row.get("k_target", "")).strip() or 0)
+            alpha = float(str(row.get("alpha", "")).strip() or 1)
+            beta = float(str(row.get("beta", "")).strip() or 0)
+        except (TypeError, ValueError):
+            skip("targets_not_filed")
+            continue
+        detail.update(i_k=i_k, alpha=alpha, beta=beta)
+
+        if k_target == 0.0:
+            skip("targets_not_filed")
+            continue
+        try:
+            k_coeff = calculate_k(k_target, i_k, alpha, beta)
+        except ValueError:
+            skip("corrected_zero")
+            continue
+
+        row["k_coeff"] = f"{k_coeff:.4f}"
+        detail["k"], detail["status"] = k_coeff, "ok"
+        details.append(detail)
+        updated += 1
+
+    return {"updated": updated, "skipped": skipped, "details": details}
+
+
 def calculate_alpha_beta(
     h_target: float,
     l_target: float,
