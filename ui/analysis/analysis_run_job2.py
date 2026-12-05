@@ -91,6 +91,11 @@ class Job2RecalPage(QWidget):
         self._update_table()
         self._update_summary()
         restyle_job_page(self)
+        if not self.required_samples:
+            self.status_label.setText(
+                "No K sample names are saved on Page 4 yet. Type them in the K "
+                "column(s) on Page 4, press OK, then open this job again."
+            )
 
     # =========================================================================
     # UI

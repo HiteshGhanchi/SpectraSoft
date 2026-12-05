@@ -86,6 +86,11 @@ class Job8RunPage(QWidget):
         self._load_elements()
         self._update_table()
         restyle_job_page(self)
+        if not self._load_page4_sample_names():
+            self.status_label.setText(
+                "No H, L or K sample names are saved on Page 4 yet. Type them in the H, L or K "
+                "column(s) on Page 4, press OK, then open this job again."
+            )
 
     # =========================================================================
     # UI

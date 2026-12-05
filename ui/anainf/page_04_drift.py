@@ -785,19 +785,32 @@ class DriftCorrectionPage(QWidget):
     def _on_print(self):
         self._show_msg("Print", "Print coming soon.")
 
+    def _save_before_job(self) -> bool:
+        """The jobs read the saved page, so save what is typed before opening one."""
+        if not self._validate():
+            return False
+        self._save()
+        return True
+
     def _open_job8(self):
+        if not self._save_before_job():
+            return
         from ui.analysis.analysis_run_job8 import Job8RunPage
         self.main_window.set_right_widget(
             Job8RunPage(self.main_window, self.group_id, self.group_name, "8")
         )
 
     def _open_job3(self):
+        if not self._save_before_job():
+            return
         from ui.analysis.analysis_run_job3 import Job3RecalPage
         self.main_window.set_right_widget(
             Job3RecalPage(self.main_window, self.group_id, self.group_name, "3")
         )
 
     def _open_job2(self):
+        if not self._save_before_job():
+            return
         from ui.analysis.analysis_run_job2 import Job2RecalPage
         self.main_window.set_right_widget(
             Job2RecalPage(self.main_window, self.group_id, self.group_name, "2")

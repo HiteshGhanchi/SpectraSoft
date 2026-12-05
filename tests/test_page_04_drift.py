@@ -165,3 +165,19 @@ class InternalStandardRowLockTests(unittest.TestCase):
         self.assertFalse(page.table.item(0, page.COL_H).flags() & editable)
         self.assertFalse(page.table.item(0, page.COL_ALPHA).flags() & editable)
         self.assertTrue(page.table.item(1, page.COL_H).flags() & editable)
+
+
+class SaveBeforeJobTests(unittest.TestCase):
+    def test_opening_a_job_saves_page_4_first_and_stops_on_bad_numbers(self):
+        from ui.anainf.page_04_drift import DriftCorrectionPage
+
+        page = DriftCorrectionPage.__new__(DriftCorrectionPage)
+        calls = []
+        page._validate = lambda: True
+        page._save = lambda: calls.append("save")
+        self.assertTrue(DriftCorrectionPage._save_before_job(page))
+        self.assertEqual(calls, ["save"])
+
+        page._validate = lambda: False
+        self.assertFalse(DriftCorrectionPage._save_before_job(page))
+        self.assertEqual(calls, ["save"])
