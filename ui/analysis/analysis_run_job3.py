@@ -252,7 +252,7 @@ class Job3RecalPage(QWidget):
         footer_layout.setContentsMargins(10, 4, 10, 4)
         footer_layout.setSpacing(20)
 
-        self.an_label = QLabel("AN: 0")
+        self.an_label = QLabel("Burns this session: 0")
         self.an_label.setStyleSheet("font:9pt Arial; color:black;")
         footer_layout.addWidget(self.an_label)
 
@@ -579,7 +579,7 @@ class Job3RecalPage(QWidget):
         return burn
 
     def _update_footer_counts(self):
-        self.an_label.setText(f"AN: {self.an_count}")
+        self.an_label.setText(f"Burns this session: {self.an_count}")
         self.tan_label.setText(f"TAN: {self.tan_count}")
 
     def _update_progress_summary(self):

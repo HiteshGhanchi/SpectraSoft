@@ -171,6 +171,9 @@ def restyle_job_page(page: QWidget) -> None:
         f"background:transparent;border:none;"
     )
     footer.setFixedHeight(24)
+    # The manual's TAN is the instrument's lifetime emission count, which this
+    # software does not keep, so the page shows only this session's burn count.
+    page.tan_label.hide()
     for label in (page.an_label, page.tan_label):
         label.setStyleSheet(
             f"color:{COLORS['muted']};font-size:9pt;font-weight:700;background:transparent;"
