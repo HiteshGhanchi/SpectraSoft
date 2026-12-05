@@ -54,6 +54,7 @@ import csv
 # Manual 9.3: the number of analyses N can be set up to 21.
 MAX_BURNS = 21
 FILL_COLORS = {"blue": "#1a5fb4", "red": "#c01c28"}
+from ui.analysis.job_page_style import restyle_job_page
 
 
 class Job8RunPage(QWidget):
@@ -84,6 +85,7 @@ class Job8RunPage(QWidget):
         self._setup_job_ui()
         self._load_elements()
         self._update_table()
+        restyle_job_page(self)
 
     # =========================================================================
     # UI

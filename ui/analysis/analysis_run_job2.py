@@ -55,6 +55,7 @@ import csv
 
 # Manual 9.3: the number of analyses N can be set up to 21.
 MAX_BURNS = 21
+from ui.analysis.job_page_style import restyle_job_page
 
 
 class Job2RecalPage(QWidget):
@@ -89,6 +90,7 @@ class Job2RecalPage(QWidget):
         self._populate_sample_dropdown()
         self._update_table()
         self._update_summary()
+        restyle_job_page(self)
 
     # =========================================================================
     # UI
