@@ -39,3 +39,23 @@ The same conversion is used in the analysis run.
 ATT is a setting from 0 to 63 that the operator changes, and the intensity from 0
 to 1 is the reading it is judged by. The target 0.5 - 0.6 only means something if
 this conversion matches the real instrument.
+
+---
+
+## Q2. Should Page 2 show all 45 integrators, and what ATT do unused channels get?
+
+**Page:** Page 2, Attenuator Settings (manual 5.5).
+
+**What the manual says**
+- The ATT table lists every integrator (ITG 1 to 45, PgUp for 29-45), used or not.
+- ATT is 0 to 63, filed by Attenuator Adjustment or typed in.
+
+**What the software does now**
+- Page 2 shows only the channels chosen on Page 3, in analytical order.
+- ATT of channels that are not shown is kept when the page is saved.
+- A channel with no saved ATT shows 0.
+
+**What we do not know**
+1. Is it enough to show only the channels the group uses?
+2. Is an ATT of 0 safe for a channel that is never measured, and is ATT written to the
+   MCU for all 45 channels or only the used ones?
