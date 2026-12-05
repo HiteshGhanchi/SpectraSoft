@@ -52,8 +52,71 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
+from core.analysis.channel_identity import channel_labels
+from core.analysis.display_format import display_problems, format_result
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
+from ui.analysis.job_page_style import (
+    SECONDARY_BUTTON, PRIMARY, _filled_button, style_table,
+)
+from ui.theme import COLORS
+
+
+def restyle_display_page(page) -> None:
+    """Give Page 8 the application's look (same as Pages 4 to 7)."""
+    page.setStyleSheet("")
+    palette = page.palette()
+    palette.setColor(page.backgroundRole(), Qt.GlobalColor.white)
+    page.setPalette(palette)
+
+    page._title_bar.setFixedHeight(40)
+    page._title_bar.setContentsMargins(14, 0, 0, 0)
+    page._title_bar.setStyleSheet(
+        f"background:{COLORS['shell']};color:{COLORS['shell_text']};"
+        "font-size:12pt;font-weight:700;"
+    )
+    page._outer.setFrameShape(QFrame.Shape.NoFrame)
+    page._outer.setStyleSheet(f"background:{COLORS['canvas']};")
+    page._outer.layout().setContentsMargins(18, 14, 18, 10)
+    page._outer.layout().setSpacing(10)
+    page._page_title.setFixedHeight(30)
+    page._page_title.setStyleSheet(
+        f"QLabel{{background:transparent;color:{COLORS['shell']};"
+        "font-size:11pt;font-weight:700;border:none;}"
+    )
+    page._note.setStyleSheet(
+        f"QLabel{{background:{COLORS['blue_soft']};color:{COLORS['shell']};"
+        f"border:1px solid {COLORS['border']};border-radius:6px;"
+        "padding:8px 12px;font-size:10pt;}}"
+    )
+    page._info_label.setText(
+        "ORDER 0 on every row prints all elements in Page 3 order."
+    )
+    page._info_label.setStyleSheet(
+        f"color:{COLORS['muted']};font-size:9pt;background:transparent;border:none;"
+    )
+    style_table(page.table)
+    page.table.setEditTriggers(
+        QAbstractItemView.EditTrigger.DoubleClicked
+        | QAbstractItemView.EditTrigger.SelectedClicked
+        | QAbstractItemView.EditTrigger.EditKeyPressed
+    )
+    page.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+    page.table.verticalHeader().setDefaultSectionSize(30)
+    header = page.table.horizontalHeader()
+    for col in range(len(page.HEADERS)):
+        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+    page._btn_bar.setStyleSheet("background:transparent;")
+    page._btn_bar.layout().setContentsMargins(18, 4, 18, 12)
+    page._btn_bar.layout().setSpacing(8)
+    for button in page.findChildren(QPushButton):
+        button.setProperty("keepStyle", True)
+        button.setFixedHeight(32)
+        button.setMinimumWidth(96)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet(
+            _filled_button(*PRIMARY) if button.text() == "OK" else SECONDARY_BUTTON
+        )
 
 
 class DisplayOrderPage(QWidget):
@@ -103,7 +166,7 @@ class DisplayOrderPage(QWidget):
         root.setSpacing(0)
 
         # ── Title Bar ──────────────────────────────────────────────────────
-        bar = QLabel(f"Display & Print Format - {self.group_name}")
+        bar = self._title_bar = QLabel(f"Display & Print Format - {self.group_name}")
         bar.setFixedHeight(24)
         bar.setContentsMargins(12, 0, 0, 0)
         bar.setAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -115,7 +178,7 @@ class DisplayOrderPage(QWidget):
         root.addWidget(bar)
 
         # ── Outer Frame ──────────────────────────────────────────────────
-        outer = QFrame()
+        outer = self._outer = QFrame()
         outer.setFrameShape(QFrame.Shape.Box)
         outer.setFrameShadow(QFrame.Shadow.Sunken)
         outer.setLineWidth(2)
@@ -127,7 +190,7 @@ class DisplayOrderPage(QWidget):
         outer_layout.setSpacing(8)
 
         # ── Page Title ───────────────────────────────────────────────────
-        title = QLabel("ANALYTICAL ELEMENT DISPLAY AND PRINTING ORDER")
+        title = self._page_title = QLabel("ANALYTICAL ELEMENT DISPLAY AND PRINTING ORDER")
         title.setFixedHeight(24)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet(
@@ -142,11 +205,12 @@ class DisplayOrderPage(QWidget):
         outer_layout.addWidget(title)
 
         # ── Help Note ────────────────────────────────────────────────────
-        note = QLabel(
-            "ORDER controls report sequence. FIG is display width. DECI is decimal places. "
-            "MAGN applies 10^MAGN display scaling. Defaults are all 0."
+        note = self._note = QLabel(
+            "ORDER: print sequence (0 = not printed; both rows of a channel skip need the "
+            "same ORDER). FIG: digits shown, 0 to 6 (0 = floating). DECI: decimal places. "
+            "MAGN: value is multiplied by 10^MAGN."
         )
-        note.setFixedHeight(38)
+        note.setFixedHeight(56)
         note.setWordWrap(True)
         note.setStyleSheet(
             "QLabel{"
@@ -231,7 +295,7 @@ class DisplayOrderPage(QWidget):
 
         ctrl_layout.addStretch()
 
-        info_lbl = QLabel(
+        info_lbl = self._info_label = QLabel(
             "If all ORDER values are 0, Job X can display active elements in Page 3 order."
         )
         info_lbl.setStyleSheet(
@@ -247,7 +311,7 @@ class DisplayOrderPage(QWidget):
         outer_layout.addLayout(ctrl_layout)
 
         # ── Bottom Navigation ────────────────────────────────────────────
-        btn_bar = QWidget()
+        btn_bar = self._btn_bar = QWidget()
         btn_bar.setAutoFillBackground(True)
         btn_bar.setStyleSheet("background:#d4d0c8;")
 
@@ -274,6 +338,7 @@ class DisplayOrderPage(QWidget):
         nav.addWidget(cancel_btn)
 
         root.addWidget(btn_bar)
+        restyle_display_page(self)
 
     # =========================================================================
     # Styles
@@ -318,19 +383,13 @@ class DisplayOrderPage(QWidget):
 
             rows = []
 
-            for idx, entry in enumerate(group.page_03_channel):
-                name = str(entry.get("name", "")).strip()
-                ele = str(entry.get("ele", "")).strip()
-                itg = str(entry.get("itg", "")).strip()
-
-                display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                if not display_name:
+            for channel in channel_labels(group.page_03_channel):
+                if not str(channel["label"]).strip():
                     continue
 
                 rows.append({
-                    "ar_no": str(idx + 1),
-                    "name": display_name,
+                    "ar_no": str(channel["ar_no"]),
+                    "name": channel["label"],
                     "order": "0",
                     "fig": "0",
                     "deci": "0",
@@ -464,6 +523,11 @@ class DisplayOrderPage(QWidget):
         Merge saved Page 8 data into current Page 3 row order.
         """
         saved_lookup = {}
+        name_counts = {}
+
+        for row in page3_rows:
+            key = str(row.get("name", "")).strip().upper()
+            name_counts[key] = name_counts.get(key, 0) + 1
 
         for row in saved_rows:
             ar_no = str(row.get("ar_no", "")).strip()
@@ -478,10 +542,14 @@ class DisplayOrderPage(QWidget):
         merged = []
 
         for row in page3_rows:
-            ar_key = f"AR:{str(row.get('ar_no', '')).strip()}"
-            name_key = f"NAME:{str(row.get('name', '')).strip().upper()}"
-
-            saved = saved_lookup.get(ar_key) or saved_lookup.get(name_key)
+            name = str(row.get("name", "")).strip().upper()
+            saved = saved_lookup.get(f"AR:{str(row.get('ar_no', '')).strip()}")
+            if saved is not None:
+                saved_name = str(saved.get("name", "")).strip().upper()
+                if saved_name and saved_name != name:
+                    saved = None  # the row was reassigned on Page 3
+            elif name_counts.get(name) == 1:
+                saved = saved_lookup.get(f"NAME:{name}")
 
             if saved:
                 merged_row = dict(row)
@@ -568,38 +636,9 @@ class DisplayOrderPage(QWidget):
     # =========================================================================
 
     @staticmethod
-    def format_value(value, deci: int = 0, magn: int = 0) -> str:
-        """
-        Utility to format final content values according to Page 8 rules.
-
-        This can be reused later by Job X.
-
-        Rule:
-        - Apply multiplier: displayed = value * (10 ** magn)
-        - If deci > 0: fixed decimal places
-        - If deci == 0: use default floating format
-        """
-        try:
-            val = float(value)
-        except (TypeError, ValueError):
-            val = 0.0
-
-        try:
-            m = int(magn)
-        except (TypeError, ValueError):
-            m = 0
-
-        try:
-            d = int(deci)
-        except (TypeError, ValueError):
-            d = 0
-
-        displayed = val * (10 ** m)
-
-        if d > 0:
-            return f"{displayed:.{d}f}"
-
-        return f"{displayed:.6g}"
+    def format_value(value, deci: int = 0, magn: int = 0, fig: int = 0) -> str:
+        """Format a content by the FIG., DECI. and MAGN. of manual 5.11."""
+        return format_result(value, fig=fig, deci=deci, magn=magn)
 
     # =========================================================================
     # Buttons
@@ -622,11 +661,25 @@ class DisplayOrderPage(QWidget):
 
         self._populate_table(self._rows_from_page3())
 
+    def _validate(self) -> bool:
+        problems = display_problems(self._collect()["rows"])
+        if problems:
+            self._show_msg(
+                "Invalid Display Format", chr(10).join(problems[:6]),
+                QMessageBox.Icon.Warning,
+            )
+            return False
+        return True
+
     def _on_ok(self):
+        if not self._validate():
+            return
         self._save()
         self._show_msg("Saved", "Display and print format saved successfully.")
 
     def _on_next(self):
+        if not self._validate():
+            return
         self._save()
 
         # Old manual Page 9 Data Transmission is skipped in this modern app.

@@ -727,7 +727,7 @@ class CorrectionEngine:
             output.append({
                 "name": elem,
                 "value": value,
-                "formatted": self.format_value(value, deci=deci, magn=magn),
+                "formatted": self.format_value(value, deci=deci, magn=magn, fig=fig),
                 "order": order,
                 "fig": fig,
                 "deci": deci,
@@ -740,40 +740,11 @@ class CorrectionEngine:
         return output
 
     @staticmethod
-    def format_value(value, deci: int = 0, magn: int = 0) -> str:
-        """
-        Format analytical result using Page 8 rules.
+    def format_value(value, deci: int = 0, magn: int = 0, fig: int = 0) -> str:
+        """Format a result using Page 8 (see core.analysis.display_format)."""
+        from core.analysis.display_format import format_result
 
-        - Apply display multiplier:
-              displayed = value * (10 ** magn)
-
-        - If deci > 0:
-              fixed decimal places
-
-        - If deci == 0:
-              default floating precision
-        """
-        try:
-            val = float(value)
-        except (TypeError, ValueError):
-            val = 0.0
-
-        try:
-            d = int(deci)
-        except (TypeError, ValueError):
-            d = 0
-
-        try:
-            m = int(magn)
-        except (TypeError, ValueError):
-            m = 0
-
-        displayed = val * (10 ** m)
-
-        if d > 0:
-            return f"{displayed:.{d}f}"
-
-        return f"{displayed:.6g}"
+        return format_result(value, fig=fig, deci=deci, magn=magn)
 
     # =========================================================================
     # Shared Helpers

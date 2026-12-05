@@ -248,3 +248,25 @@ asks the question in plain words.
 1. Is the result C + AC for one side of the target and C x MC for the other (which side)?
    Or should only one of the two be used?
 2. For a channel-skip pair, which row's AC and MC apply to the merged result?
+
+---
+
+## Q12. How are results rounded and written on screen and in reports (Page 8)?
+
+**Where:** Page 8, FIG., DECI. and MAGN. (manual 5.11) and the result screens and reports.
+
+**What the manual says**
+- Its example table for the value .12345: FIG 3, DECI 3 gives ".123"; FIG 4, DECI 2, MAGN 2
+  gives "12.34"; FIG 4, DECI 2, MAGN 3 gives "****".
+- A value shown with a leading point (".123"), and 12.345 shown as 12.34.
+
+**What the software does now**
+- It rounds (12.345 is shown as 12.35) and writes a leading zero ("0.123").
+- It shows "****" when the digits exceed FIG., and FIG. 0 shows a floating value.
+- Jobs X and Y pass DECI. and MAGN. only; FIG. is not used there yet.
+
+**Questions**
+1. Should the value be cut off (12.34) or rounded (12.35)?
+2. Is the leading zero dropped on purpose (".123")?
+3. The manual also has a Data Transmission format (5.12) with the same four items.
+   Our software skips that page. Is it needed?
