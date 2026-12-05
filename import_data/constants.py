@@ -48,6 +48,9 @@ PURITY_TOTAL_PERCENT = 100.0
 # ---------------------------------------------------------------------------
 ATT_ADJUSTMENT_TARGET_MIN = 0.5
 ATT_ADJUSTMENT_TARGET_MAX = 0.6
+# Manual section 6 step 9: the emission stops by itself when the display is
+# full. The manual gives no count, so this is the app's choice.
+ATT_ADJUSTMENT_MAX_READINGS = 60
 
 # ---------------------------------------------------------------------------
 # -HV (detector high voltage) on/off

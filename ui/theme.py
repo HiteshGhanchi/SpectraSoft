@@ -473,6 +473,10 @@ def harmonize_widget_tree(root: QWidget) -> None:
     for widget in (root, *root.findChildren(QWidget)):
         widget.setAutoFillBackground(False)
         if isinstance(widget, QPushButton):
+            if widget.property("keepStyle"):
+                # A page set its own button style on purpose (for example the
+                # red Stop button) and wants it left alone.
+                continue
             text = widget.text().lower()
             if any(token in text for token in ("delete", "cancel", "retire")):
                 widget.setObjectName("dangerButton" if "delete" in text or "retire" in text else "secondaryButton")

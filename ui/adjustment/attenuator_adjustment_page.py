@@ -3,13 +3,15 @@
 import threading
 import time
 
-from PyQt6.QtCore import QObject, QThread, Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QObject, QThread, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
-    QFormLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -22,7 +24,9 @@ from core.adjustment.service import (
     ADJUSTMENT_GUIDE,
     AdjustmentHistory,
     AttenuatorAdjustmentRunner,
-    is_in_target,
+    PHASE_SET_ATT,
+    classify_intensity,
+    plan_phases,
     save_group_att,
     validate_att_value,
     validate_adjustment_channel,
@@ -33,8 +37,44 @@ from core.hardware.page1_timing import page1_ms
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup, MasterElement
 from ui.adjustment.adjustment_graph import AdjustmentGraphWidget
-from import_data.constants import ATT_ADJUSTMENT_TARGET_MAX, ATT_ADJUSTMENT_TARGET_MIN
+from import_data.constants import (
+    ATT_ADJUSTMENT_MAX_READINGS,
+    ATT_ADJUSTMENT_TARGET_MAX,
+    ATT_ADJUSTMENT_TARGET_MIN,
+)
+from ui.theme import COLORS
 from ui.anainf.page_02_attenuator import ordered_selected_elements
+
+
+# Run buttons: Stop is red while it can be used; anything that cannot be used
+# right now is greyed out so the operator can see it is not available.
+BUTTON_STYLE = (
+    "QPushButton{background:#e1e1e1;color:#000000;border:1px solid #8a8a8a;"
+    "padding:4px 14px;}"
+    "QPushButton:disabled{background:#c9c6be;color:#8f8f8f;border:1px solid #b5b2aa;}"
+)
+START_STYLE = (
+    "QPushButton{background:#2e8b57;color:white;font-weight:bold;"
+    "border:1px solid #1f6b40;padding:4px 14px;}"
+    "QPushButton:disabled{background:#c9c6be;color:#8f8f8f;border:1px solid #b5b2aa;}"
+)
+STOP_STYLE = (
+    "QPushButton{background:#c0392b;color:white;font-weight:bold;"
+    "border:1px solid #8e2a20;padding:4px 14px;}"
+    "QPushButton:disabled{background:#c9c6be;color:#8f8f8f;border:1px solid #b5b2aa;}"
+)
+PROGRESS_STYLE = (
+    "QProgressBar{border:1px solid #8a8a8a;background:#ffffff;color:#000000;"
+    "text-align:center;height:18px;}"
+    "QProgressBar::chunk{background:#7fb8e8;}"
+)
+
+STATE_COLORS = {
+    "target": COLORS["green"],
+    "low": COLORS["amber"],
+    "high": COLORS["amber"],
+    "overflow": COLORS["red"],
+}
 
 
 def adjustment_guidance_text() -> str:
@@ -101,8 +141,8 @@ def load_adjustment_context(session, group_id: int) -> dict:
 class AdjustmentWorker(QObject):
     reading_ready = pyqtSignal(object)
     status_changed = pyqtSignal(str)
+    phase_changed = pyqtSignal(str)
     failed = pyqtSignal(str)
-    att_applied = pyqtSignal(int)
     finished = pyqtSignal()
 
     def __init__(self, condition, channel, att_value):
@@ -113,19 +153,16 @@ class AdjustmentWorker(QObject):
         self._att_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._controller = None
-        self._applied_att = int(att_value)
 
-    @pyqtSlot(int)
     def update_att(self, att_value: int):
+        """Store a new ATT; the loop in run() applies it before the next reading.
+
+        Called straight from the page (GUI thread). run() blocks this thread's
+        event loop, so a queued slot would never be delivered.
+        """
         value = validate_att_value(att_value)
         with self._att_lock:
             self._att_value = value
-        if self._controller is not None:
-            if not self._controller.set_attenuator(int(self.channel["itg"]), value):
-                self.failed.emit("Unable to apply the new attenuator value")
-                return
-        self._applied_att = value
-        self.att_applied.emit(value)
 
     @pyqtSlot()
     def stop(self):
@@ -146,7 +183,10 @@ class AdjustmentWorker(QObject):
                 with self._att_lock:
                     att_value = self._att_value
                 reading = runner.measure_once(
-                    self.condition, self.channel, att_value
+                    self.condition,
+                    self.channel,
+                    att_value,
+                    on_phase=self.phase_changed.emit,
                 )
                 self.reading_ready.emit(reading)
                 self._stop_event.wait(0.2)
@@ -172,8 +212,6 @@ class AdjustmentWorker(QObject):
 class AttenuatorAdjustmentPage(QWidget):
     """Operator page for selecting and accepting production ATT."""
 
-    att_update_requested = pyqtSignal(int)
-
     def __init__(self, main_window, group_id: int, group_name: str):
         super().__init__()
         self.main_window = main_window
@@ -184,72 +222,124 @@ class AttenuatorAdjustmentPage(QWidget):
         self._worker = None
         self._history = AdjustmentHistory()
         self._last_applied_att = None
+        self._measured_channel = None
+        self._cycle_start = None
+        self._cycle_total_ms = 1
+        self._phase_name = ""
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(100)
+        self._progress_timer.timeout.connect(self._tick_progress)
         self.setStyleSheet(
             "QWidget{background:#d4d0c8;color:#000000;}"
             "QLabel{color:#000000;}"
-            "QPushButton{color:#000000;}"
+            + BUTTON_STYLE
+            + "QComboBox:disabled,QSpinBox:disabled{color:#8f8f8f;}"
         )
         self._build_ui()
         self._load()
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 8, 12, 8)
+        root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(6)
 
         title = QLabel(f"Attenuator Adjustment - {self.group_name}")
         title.setStyleSheet("background:#5c9bd5;color:white;font:bold 10pt Arial;padding:5px;")
         root.addWidget(title)
 
-        self._status = QLabel("Ready")
-        root.addWidget(self._status)
-
-        form = QFormLayout()
+        # One compact control strip: channel, ATT, and the run buttons.
+        strip = QHBoxLayout()
+        strip.setSpacing(8)
+        strip.addWidget(QLabel("Channel"))
         self.channel_combo = QComboBox()
+        self.channel_combo.setMinimumWidth(170)
         self.channel_combo.currentIndexChanged.connect(self._on_channel_changed)
-        form.addRow("Analytical Channel", self.channel_combo)
+        strip.addWidget(self.channel_combo)
+        strip.addSpacing(8)
+        strip.addWidget(QLabel("ATT (0-63)"))
+        self.att_spin = QSpinBox()
+        self.att_spin.setRange(0, 63)
+        self.att_spin.setFixedWidth(72)
+        self.att_spin.valueChanged.connect(self._on_att_changed)
+        strip.addWidget(self.att_spin)
+        strip.addSpacing(8)
+        self.start_button = QPushButton("Start")
+        self.start_button.clicked.connect(self._on_start)
+        self.start_button.setStyleSheet(START_STYLE)
+        self.start_button.setProperty("keepStyle", True)
+        strip.addWidget(self.start_button)
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.clicked.connect(self._on_stop)
+        self.stop_button.setStyleSheet(STOP_STYLE)
+        self.stop_button.setProperty("keepStyle", True)
+        self.stop_button.setEnabled(False)
+        strip.addWidget(self.stop_button)
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.clicked.connect(self._on_clear)
+        self.clear_button.setStyleSheet(BUTTON_STYLE)
+        self.clear_button.setProperty("keepStyle", True)
+        strip.addWidget(self.clear_button)
+        self.accept_button = QPushButton("Accept ATT")
+        self.accept_button.clicked.connect(self._on_accept)
+        self.accept_button.setStyleSheet(BUTTON_STYLE)
+        self.accept_button.setProperty("keepStyle", True)
+        self.accept_button.setEnabled(False)
+        strip.addWidget(self.accept_button)
+        strip.addStretch()
+        root.addLayout(strip)
+
+        info = QHBoxLayout()
+        self._sequence_label = QLabel()
+        info.addWidget(self._sequence_label)
+        info.addStretch()
+        self._status = QLabel("Ready")
+        info.addWidget(self._status)
+        root.addLayout(info)
+
+        # Shows that a reading is in progress and which step it is on.
+        self._progress = QProgressBar()
+        self._progress.setRange(0, 100)
+        self._progress.setStyleSheet(PROGRESS_STYLE)
+        self._reset_progress()
+        root.addWidget(self._progress)
+
+        # Graph on the left, readout and recent readings on the right.
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        self.graph = AdjustmentGraphWidget()
+        body.addWidget(self.graph, stretch=1)
+
+        side = QWidget()
+        side.setFixedWidth(260)
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(4)
+        side_layout.addWidget(QLabel("Intensity"))
+        self._current_intensity = QLabel("\u2014")
+        self._current_intensity.setStyleSheet("font:bold 30pt Arial;")
+        side_layout.addWidget(self._current_intensity)
+        self._state_label = QLabel("")
+        self._state_label.setStyleSheet("font:bold 10pt Arial;")
+        side_layout.addWidget(self._state_label)
+        self._average_intensity = QLabel("Average \u2014")
+        side_layout.addWidget(self._average_intensity)
+        self._count_label = QLabel(f"Readings 0 / {ATT_ADJUSTMENT_MAX_READINGS}")
+        side_layout.addWidget(self._count_label)
+
+        self.readings_table = QTableWidget(0, 4)
+        self.readings_table.setHorizontalHeaderLabels(["Time", "ATT", "Intensity", "State"])
+        self.readings_table.verticalHeader().setVisible(False)
+        self.readings_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.readings_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.readings_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        side_layout.addWidget(self.readings_table, stretch=1)
+        body.addWidget(side)
+        root.addLayout(body, stretch=1)
 
         self._guidance_label = QLabel()
         self._guidance_label.setWordWrap(True)
-        form.addRow("Adjustment Guidance", self._guidance_label)
-        self._sequence_label = QLabel()
-        form.addRow("Group Sequence", self._sequence_label)
-
-        self.att_spin = QSpinBox()
-        self.att_spin.setRange(0, 63)
-        form.addRow("ATT (0-63)", self.att_spin)
-        root.addLayout(form)
-
-        controls = QHBoxLayout()
-        self.start_button = QPushButton("Start Measurement")
-        self.start_button.clicked.connect(self._on_start)
-        controls.addWidget(self.start_button)
-        self.apply_button = QPushButton("Apply ATT")
-        self.apply_button.clicked.connect(self._on_apply_att)
-        self.apply_button.setEnabled(False)
-        controls.addWidget(self.apply_button)
-        self.stop_button = QPushButton("Stop")
-        self.stop_button.clicked.connect(self._on_stop)
-        self.stop_button.setEnabled(False)
-        controls.addWidget(self.stop_button)
-        self.accept_button = QPushButton("Accept ATT")
-        self.accept_button.clicked.connect(self._on_accept)
-        self.accept_button.setEnabled(False)
-        controls.addWidget(self.accept_button)
-        root.addLayout(controls)
-
-        self._current_intensity = QLabel("Current intensity: —")
-        self._average_intensity = QLabel("Average intensity: —")
-        root.addWidget(self._current_intensity)
-        root.addWidget(self._average_intensity)
-
-        self.graph = AdjustmentGraphWidget()
-        root.addWidget(self.graph, stretch=1)
-
-        self.readings_table = QTableWidget(0, 4)
-        self.readings_table.setHorizontalHeaderLabels(["Time", "ATT", "Intensity", "In Target"])
-        self.readings_table.setMaximumHeight(130)
-        root.addWidget(self.readings_table)
+        self._guidance_label.setStyleSheet(f"color:{COLORS['muted']};font:8pt Arial;")
+        root.addWidget(self._guidance_label)
 
     def _load(self):
         session = get_session()
@@ -275,14 +365,24 @@ class AttenuatorAdjustmentPage(QWidget):
         channel = self.channel_combo.currentData()
         return channel if isinstance(channel, dict) else None
 
+    def _is_measured(self, channel):
+        measured = self._measured_channel
+        return measured is not None and measured.get("itg") == channel.get("itg")
+
     def _on_channel_changed(self, _index):
         channel = self._selected_channel()
         if not channel:
             return
         self.att_spin.setValue(int(channel.get("att_value", 0)))
+        if self._worker is None and not self._is_measured(channel):
+            # Readings belong to the channel they were measured on.
+            self._measured_channel = None
+            self._on_clear()
+        seconds = channel.get("group_integration_ms", 0) / 1000
         self._sequence_label.setText(
-            f"SEQ {channel.get('seq') or '—'} | Source {channel.get('source') or '—'} | "
-            f"Configured integration {channel.get('group_integration_ms', 0)} ms"
+            f"SEQ {channel.get('seq') or '\u2014'}  \u00b7  "
+            f"Source {channel.get('source') or '\u2014'}  \u00b7  "
+            f"Integration {seconds:g} s (from Page 1)"
         )
 
     def _on_start(self):
@@ -303,8 +403,8 @@ class AttenuatorAdjustmentPage(QWidget):
 
         self._history = AdjustmentHistory()
         self._last_applied_att = None
-        self.graph.set_history([])
-        self.readings_table.setRowCount(0)
+        self._measured_channel = channel
+        self._on_clear()
         self.channel_combo.setEnabled(False)
         self.accept_button.setEnabled(False)
         self._worker = AdjustmentWorker(
@@ -315,28 +415,48 @@ class AttenuatorAdjustmentPage(QWidget):
         self._thread = QThread(self)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
-        self.att_update_requested.connect(self._worker.update_att)
         self._worker.reading_ready.connect(self._on_reading)
         self._worker.status_changed.connect(self._status.setText)
+        self._worker.phase_changed.connect(self._on_phase)
         self._worker.failed.connect(self._on_worker_failed)
         self._worker.finished.connect(self._on_worker_finished)
+        self._cycle_total_ms = max(
+            1, sum(ms for _name, ms in plan_phases(self._context["condition"], channel))
+        )
+        self._cycle_start = None
+        self._progress.setFormat("Starting...")
+        self._progress_timer.start()
         self._thread.start()
         self.start_button.setEnabled(False)
-        self.apply_button.setEnabled(True)
         self.stop_button.setEnabled(True)
 
-    def _on_apply_att(self):
+    def _on_att_changed(self, value):
+        """Like the manual's up/down keys: a change applies at once while running."""
         if self._worker is not None:
-            self.att_update_requested.emit(self.att_spin.value())
-            self._status.setText(f"Applying ATT {self.att_spin.value()}...")
+            self._worker.update_att(int(value))
+            self._status.setText(f"ATT {int(value)} applies from the next reading.")
+
+    def _on_clear(self):
+        """Manual F7 (Reset): erase the display."""
+        self._history = AdjustmentHistory()
+        self._last_applied_att = None
+        self.graph.set_history([])
+        self.readings_table.setRowCount(0)
+        self._current_intensity.setText("\u2014")
+        self._state_label.setText("")
+        self._average_intensity.setText("Average \u2014")
+        self._count_label.setText(f"Readings 0 / {ATT_ADJUSTMENT_MAX_READINGS}")
+        self.accept_button.setEnabled(False)
 
     def _on_stop(self):
         if self._worker is not None:
             self._worker.stop()
-            self._status.setText("Stopping measurement...")
+            self.stop_button.setEnabled(False)
+            self.stop_button.setText("Stopping...")
+            self._status.setText("Stopping after the current reading...")
 
     def _on_accept(self):
-        channel = self._selected_channel()
+        channel = self._measured_channel
         if not channel or not self._history.readings:
             return
         if self._worker is not None:
@@ -350,10 +470,18 @@ class AttenuatorAdjustmentPage(QWidget):
         finally:
             session.close()
         channel["att_value"] = accepted_att
+        for index in range(self.channel_combo.count()):
+            data = self.channel_combo.itemData(index)
+            if isinstance(data, dict) and data.get("itg") == channel.get("itg"):
+                data["att_value"] = accepted_att
+                self.channel_combo.setItemData(index, data)
         self.accept_button.setEnabled(False)
         self._status.setText(f"Accepted ATT {accepted_att} for {channel['ele']}.")
 
     def _on_reading(self, reading):
+        self._cycle_start = None
+        self._progress.setValue(100)
+        self._progress.setFormat("Reading done  100%")
         self._history.readings.append(reading)
         if (
             not self._history.att_markers
@@ -367,20 +495,31 @@ class AttenuatorAdjustmentPage(QWidget):
             for item in self._history.readings
         ]
         self.graph.set_history(graph_history)
-        in_target = is_in_target(reading.intensity)
+        state, state_text = classify_intensity(reading.intensity)
         row = self.readings_table.rowCount()
         self.readings_table.insertRow(row)
         values = [
             time.strftime("%H:%M:%S", time.localtime(reading.timestamp)),
             str(reading.att_value),
             f"{reading.intensity:.4f}",
-            "Yes" if in_target else "No",
+            state_text,
         ]
         for col, value in enumerate(values):
             self.readings_table.setItem(row, col, QTableWidgetItem(value))
-        self._current_intensity.setText(f"Current intensity: {reading.intensity:.4f}")
+        self.readings_table.scrollToBottom()
+        color = STATE_COLORS[state]
+        self._current_intensity.setText(f"{reading.intensity:.3f}")
+        self._current_intensity.setStyleSheet(f"font:bold 30pt Arial;color:{color};")
+        self._state_label.setText(state_text)
+        self._state_label.setStyleSheet(f"font:bold 10pt Arial;color:{color};")
         average = sum(item.intensity for item in self._history.readings) / len(self._history.readings)
-        self._average_intensity.setText(f"Average intensity: {average:.4f}")
+        self._average_intensity.setText(f"Average {average:.3f}")
+        count = len(self._history.readings)
+        self._count_label.setText(f"Readings {count} / {ATT_ADJUSTMENT_MAX_READINGS}")
+        if count >= ATT_ADJUSTMENT_MAX_READINGS and self._worker is not None:
+            # Manual section 6 step 9: the emission stops when the display is full.
+            self._worker.stop()
+            self._status.setText("Display full - measurement stopped. Clear to start again.")
 
     def _on_worker_failed(self, message):
         self._status.setText(f"Measurement failed: {message}")
@@ -398,8 +537,31 @@ class AttenuatorAdjustmentPage(QWidget):
         self._worker = None
         self.start_button.setEnabled(bool(self._context.get("channels")))
         self.channel_combo.setEnabled(bool(self._context.get("channels")))
-        self.apply_button.setEnabled(False)
         self.stop_button.setEnabled(False)
+        self.stop_button.setText("Stop")
+        self._progress_timer.stop()
+        self._reset_progress()
+
+    def _reset_progress(self):
+        self._cycle_start = None
+        self._phase_name = ""
+        self._progress.setValue(0)
+        self._progress.setFormat("Idle")
+
+    def _on_phase(self, name):
+        """The worker moved to the next step of a reading."""
+        if name == PHASE_SET_ATT:
+            self._cycle_start = time.monotonic()
+        self._phase_name = name
+        self._tick_progress()
+
+    def _tick_progress(self):
+        if self._cycle_start is None:
+            return
+        elapsed_ms = (time.monotonic() - self._cycle_start) * 1000
+        percent = min(99, int(elapsed_ms * 100 / self._cycle_total_ms))
+        self._progress.setValue(percent)
+        self._progress.setFormat(f"{self._phase_name}...  {percent}%")
 
     def _show_warning(self, text):
         QMessageBox.warning(self, "Attenuator Adjustment", text)

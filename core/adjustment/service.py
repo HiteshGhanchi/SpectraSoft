@@ -5,6 +5,7 @@ import time
 
 from import_data.constants import (
     ADC_MAX_VALUE,
+    ADC_OVERFLOW_RATIO,
     ATT_ADJUSTMENT_TARGET_MAX,
     ATT_ADJUSTMENT_TARGET_MIN,
     ATTENUATOR_MAX_VALUE,
@@ -53,6 +54,17 @@ def is_in_target(intensity: float) -> bool:
     return ATT_ADJUSTMENT_TARGET_MIN <= intensity <= ATT_ADJUSTMENT_TARGET_MAX
 
 
+def classify_intensity(intensity: float) -> tuple[str, str]:
+    """(state, text) for one reading: overflow, high, target or low."""
+    if intensity >= ADC_OVERFLOW_RATIO:
+        return "overflow", f"Overflow ({ADC_OVERFLOW_RATIO} or more)"
+    if intensity > ATT_ADJUSTMENT_TARGET_MAX:
+        return "high", "Above target"
+    if intensity >= ATT_ADJUSTMENT_TARGET_MIN:
+        return "target", "In target"
+    return "low", "Below target"
+
+
 def group_integration_ms(group_condition: dict, seq) -> int:
     """Integration time Page 1 sets for one sequence, in milliseconds.
 
@@ -65,6 +77,33 @@ def group_integration_ms(group_condition: dict, seq) -> int:
             "Set it on Page 1 before adjusting this channel."
         )
     return value
+
+
+# Phase names, in the order one reading goes through them.
+PHASE_SET_ATT = "Setting ATT"
+PHASE_RESET = "Reset"
+PHASE_PURGE = "Argon purge"
+PHASE_PREBURN = "Pre-burn"
+PHASE_INTEGRATE = "Integrating"
+PHASE_READ = "Reading"
+
+
+def plan_phases(group_condition: dict, channel: dict) -> list[tuple[str, int]]:
+    """(phase, estimated ms) for one reading, for the progress display only.
+
+    Purge, pre-burn and integration come from Page 1. The short steps and the
+    one-second port pulses are nominal estimates, so the total is approximate.
+    """
+    condition = group_condition or {}
+    seq = str(channel["seq"])
+    return [
+        (PHASE_SET_ATT, 500),
+        (PHASE_RESET, 1500),
+        (PHASE_PURGE, page1_ms(condition.get("purge_seq1", 0))),
+        (PHASE_PREBURN, page1_ms(condition.get(f"preburn_seq{seq}", 0)) + 1000),
+        (PHASE_INTEGRATE, page1_ms(condition.get(f"integ_seq{seq}", 0)) + 1000),
+        (PHASE_READ, 500),
+    ]
 
 
 def validate_att_value(att_value: int) -> int:
@@ -147,6 +186,7 @@ class AttenuatorAdjustmentRunner:
         group_condition: dict,
         channel: dict,
         att_value: int,
+        on_phase=None,
     ) -> AdjustmentReading:
         valid, message = validate_adjustment_channel(channel)
         if not valid:
@@ -157,9 +197,15 @@ class AttenuatorAdjustmentRunner:
         seq = str(channel["seq"])
         integration_ms = group_integration_ms(group_condition, seq)
 
+        def phase(name):
+            if on_phase is not None:
+                on_phase(name)
+
         try:
+            phase(PHASE_SET_ATT)
             if not self.controller.set_attenuator(itg_no, value):
                 raise RuntimeError("Unable to set the attenuator")
+            phase(PHASE_RESET)
             if not self.controller.reset():
                 raise RuntimeError("Instrument reset failed")
 
@@ -168,15 +214,19 @@ class AttenuatorAdjustmentRunner:
             source_code = SequenceEngine._source_code_from_selection(source_selection)
             preburn_ms = page1_ms(group_condition.get(f"preburn_seq{seq}", 0))
 
+            phase(PHASE_PURGE)
             if not self.controller.argon_purge(purge_sec):
                 raise RuntimeError("Argon purge failed")
+            phase(PHASE_PREBURN)
             if not self.controller.prespark(source_code, preburn_ms):
                 raise RuntimeError("Prespark failed")
 
+            phase(PHASE_INTEGRATE)
             results = self.controller.integrate(
                 integration_ms,
                 [{"itg": itg_no, "ele": element_name}],
             )
+            phase(PHASE_READ)
             raw_value = results.get(element_name)
             if raw_value is None:
                 raise RuntimeError("No intensity was returned for the selected channel")

@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from core.adjustment.service import (
     AdjustmentHistory,
     AttenuatorAdjustmentRunner,
+    classify_intensity,
     group_integration_ms,
     is_in_target,
     save_group_att,
@@ -69,6 +70,27 @@ class AttenuatorAdjustmentServiceTests(unittest.TestCase):
     def tearDown(self):
         self.session.close()
         self.engine.dispose()
+
+    def test_measure_once_reports_each_phase_in_order(self):
+        from core.adjustment.service import plan_phases
+
+        condition = {"purge_seq1": "30", "source_seq1": "9: Normal Spark",
+                     "preburn_seq1": "30", "integ_seq1": "40"}
+        channel = {"itg": 3, "ele": "C", "seq": "1"}
+        phases = []
+
+        AttenuatorAdjustmentRunner(FakeController()).measure_once(
+            condition, channel, 10, on_phase=phases.append
+        )
+
+        self.assertEqual(
+            phases,
+            ["Setting ATT", "Reset", "Argon purge", "Pre-burn", "Integrating", "Reading"],
+        )
+        planned = plan_phases(condition, channel)
+        self.assertEqual([name for name, _ms in planned], phases)
+        self.assertEqual(planned[2][1], 3000)  # purge 30 x0.1 s
+        self.assertEqual(planned[4][1], 4000 + 1000)  # integration 4 s + pulse
 
     def test_channel_validation_requires_itg_element_and_sequence(self):
         self.assertEqual(
@@ -165,6 +187,14 @@ class AttenuatorAdjustmentServiceTests(unittest.TestCase):
             )
 
         self.assertEqual(controller.calls, [])
+
+    def test_classify_intensity_uses_manual_target_and_overflow(self):
+        self.assertEqual(classify_intensity(0.30)[0], "low")
+        self.assertEqual(classify_intensity(0.50)[0], "target")
+        self.assertEqual(classify_intensity(0.60)[0], "target")
+        self.assertEqual(classify_intensity(0.70)[0], "high")
+        self.assertEqual(classify_intensity(0.80)[0], "overflow")
+        self.assertEqual(classify_intensity(1.00)[0], "overflow")
 
     def test_group_integration_ms_reads_page1_sequence(self):
         self.assertEqual(group_integration_ms({"integ_seq3": "150"}, "3"), 15000)

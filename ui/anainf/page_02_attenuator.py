@@ -40,6 +40,13 @@ from core.persistence.models import AnalyticalGroup, MasterElement
 from ui.anainf.page_03_channel import selected_itg_numbers
 
 
+INPUT_GUIDE = (
+    "What to enter (manual 5.5): ATT is the detector sensitivity for each "
+    "channel, a whole number from 0 to 63. It is filled in automatically by "
+    "Attenuator Adjustment, and can also be typed here."
+)
+
+
 def ordered_selected_elements(channel_data: list[dict], master_elements: list) -> list:
     """Resolve selected ITGs to master elements in analytical order."""
     by_itg = {}
@@ -59,6 +66,24 @@ def ordered_selected_elements(channel_data: list[dict], master_elements: list) -
         seen.add(itg)
         resolved.append(by_itg[itg])
     return resolved
+
+
+def merge_att_rows(saved_rows: list, shown_rows: list) -> dict:
+    """Rows for the channels on screen, plus saved rows for all other channels.
+
+    The manual keeps an ATT for every integrator (5.5), so taking a channel off
+    the analytical list must not erase the sensitivity that was adjusted for it.
+    """
+    shown = {int(row["itg_no"]) for row in shown_rows}
+    kept = []
+    for row in saved_rows or []:
+        try:
+            itg = int(row.get("itg_no"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if itg not in shown:
+            kept.append(dict(row))
+    return {"rows": shown_rows + kept}
 
 
 class AttenuatorPage(QWidget):
@@ -146,6 +171,13 @@ class AttenuatorPage(QWidget):
         )
         ml.addWidget(self._selection_hint)
 
+        guide = QLabel(INPUT_GUIDE)
+        guide.setWordWrap(True)
+        guide.setStyleSheet(
+            "QLabel{color:#666666;font:9pt Arial;background:#d4d0c8;padding:3px;}"
+        )
+        ml.addWidget(guide)
+
         # ── Tables Container ─────────────────────────────────────────────
         tables_container = QHBoxLayout()
         tables_container.setSpacing(20)
@@ -195,10 +227,10 @@ class AttenuatorPage(QWidget):
         )
 
         for txt, slot in [
-            ("1:OK", self._on_ok),
-            ("2:Next", self._on_next),
-            ("3:Pre.", self._on_pre),
-            ("4:Print", self._on_print),
+            ("OK", self._on_ok),
+            ("Next", self._on_next),
+            ("Pre.", self._on_pre),
+            ("Print", self._on_print),
         ]:
             b = QPushButton(txt)
             b.setStyleSheet(btn_style)
@@ -207,7 +239,7 @@ class AttenuatorPage(QWidget):
 
         bbl.addStretch()
 
-        canc = QPushButton("9:Cancel")
+        canc = QPushButton("Cancel")
         canc.setStyleSheet(btn_style)
         canc.clicked.connect(self._on_cancel)
         bbl.addWidget(canc)
@@ -420,7 +452,10 @@ class AttenuatorPage(QWidget):
         try:
             g = session.get(AnalyticalGroup, self.group_id)
             if g:
-                g.page_02_attenuator = self._collect()
+                g.page_02_attenuator = merge_att_rows(
+                    (g.page_02_attenuator or {}).get("rows", []),
+                    self._collect()["rows"],
+                )
                 session.commit()
         finally:
             session.close()
@@ -681,7 +716,4 @@ class AttenuatorPage(QWidget):
 
     def _on_cancel(self):
         if self._show_question("Cancel", "Discard changes?") == QMessageBox.StandardButton.Yes:
-            from ui.anainf.page_03_channel import ChannelPage
-            self.main_window.set_right_widget(
-                ChannelPage(self.main_window, self.group_id, self.group_name)
-            )
+            self.main_window._show_home_content()
