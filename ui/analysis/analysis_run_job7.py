@@ -24,19 +24,23 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QFrame, QMessageBox, QLineEdit,
     QProgressBar, QTableWidget, QTableWidgetItem,
-    QAbstractItemView, QFileDialog
+    QAbstractItemView, QFileDialog, QComboBox, QSpinBox
 )
 from PyQt6.QtCore import Qt, QTimer, QDate
 from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
+from core.analysis.channel_identity import channel_labels
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
-from core.persistence.working_curve_repository import upsert_measurement
+from core.persistence.working_curve_repository import list_standards, upsert_measurement
+from ui.analysis.job_page_style import restyle_job_page
 
 import csv
+
+MAX_BURNS = 21  # manual 9.3: N up to 21
 
 
 class Job7RunPage(QWidget):
@@ -52,14 +56,11 @@ class Job7RunPage(QWidget):
 
         self.worker = None
 
-        # Current standard sample burns:
-        # [
-        #   {"C": 45.12000, "SI": 32.45000, ...},
-        #   {"C": 45.22000, "SI": 32.51000, ...}
-        # ]
+        # Burns of the current standard: [{AR number: corrected intensity}, ...]
         self.results = []
 
-        self.element_names = []
+        self.channels = []         # [{"ar_no": n, "label": name}] in Page 3 order
+        self._filed = False
 
         self.an_count = 0
         self.tan_count = 0
@@ -73,6 +74,12 @@ class Job7RunPage(QWidget):
         self._setup_job_ui()
         self._load_elements()
         self._update_table()
+        restyle_job_page(self)
+        if not self._standard_names():
+            self.status_label.setText(
+                "No working-curve standards are registered yet. Register them under "
+                "Regression > Chemical Standards, then open this job again."
+            )
 
     # =========================================================================
     # UI
@@ -149,7 +156,7 @@ class Job7RunPage(QWidget):
         outer_layout.addWidget(self.status_label)
 
         # ── ST Counter ───────────────────────────────────────────────────
-        self.st_counter = QLabel("ST No.: —")
+        self.st_counter = QLabel("Burn: \u2014")
         self.st_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.st_counter.setStyleSheet("font:bold 9pt Arial; color:#555555;")
         outer_layout.addWidget(self.st_counter)
@@ -242,11 +249,7 @@ class Job7RunPage(QWidget):
         self.btn_stop.clicked.connect(self._on_stop)
         self.btn_stop.setEnabled(False)
 
-        self.btn_store = QPushButton("Store Standard")
-        self.btn_store.setStyleSheet(btn_style)
-        self.btn_store.clicked.connect(self._on_store_standard)
-
-        self.btn_reset = QPushButton("Reset Current")
+        self.btn_reset = QPushButton("Reset")
         self.btn_reset.setStyleSheet(btn_style)
         self.btn_reset.clicked.connect(self._on_reset_current)
 
@@ -260,7 +263,6 @@ class Job7RunPage(QWidget):
 
         btn_layout.addWidget(self.btn_start)
         btn_layout.addWidget(self.btn_stop)
-        btn_layout.addWidget(self.btn_store)
         btn_layout.addWidget(self.btn_reset)
         btn_layout.addWidget(self.btn_print)
         btn_layout.addWidget(self.btn_export)
@@ -296,20 +298,33 @@ class Job7RunPage(QWidget):
         lbl.setStyleSheet("color:black;font:9pt Arial;")
         row.addWidget(lbl)
 
-        self.sample_name = QLineEdit("")
-        self.sample_name.setPlaceholderText("Enter standard sample name")
-        self.sample_name.setStyleSheet(
-            "QLineEdit{"
-            "background:white;"
-            "color:black;"
-            "border:1px solid #888888;"
-            "font:9pt Arial;"
-            "padding:2px 4px;"
-            "}"
-        )
+        # Manual 9.7 step 2: the names come from the Standard Sample Registration Table.
+        self.sample_name = QComboBox()
         self.sample_name.setFixedWidth(260)
-        self.sample_name.textEdited.connect(self._on_sample_name_edited)
+        self.sample_name.addItem("", "")
+        for sample in self._standard_names():
+            self.sample_name.addItem(sample, sample)
+        self.sample_name.currentIndexChanged.connect(self._on_sample_changed)
         row.addWidget(self.sample_name)
+
+        row.addSpacing(12)
+        n_label = QLabel("N:")
+        n_label.setStyleSheet("color:black;font:9pt Arial;")
+        row.addWidget(n_label)
+        self.n_spin = QSpinBox()
+        self.n_spin.setRange(1, MAX_BURNS)
+        self.n_spin.setValue(1)
+        self.n_spin.setToolTip("Number of burns to average before the standard is filed")
+        row.addWidget(self.n_spin)
+
+        row.addSpacing(12)
+        index_label = QLabel("Index:")
+        index_label.setStyleSheet("color:black;font:9pt Arial;")
+        row.addWidget(index_label)
+        self.index_edit = QLineEdit()
+        self.index_edit.setFixedWidth(140)
+        self.index_edit.setPlaceholderText("any characters")
+        row.addWidget(self.index_edit)
 
         row.addStretch()
         layout.addLayout(row)
@@ -333,50 +348,48 @@ class Job7RunPage(QWidget):
     # Sample Name
     # =========================================================================
 
-    def _on_sample_name_edited(self, text: str):
-        upper = text.upper()
-
-        if text != upper:
-            pos = self.sample_name.cursorPosition()
-            self.sample_name.blockSignals(True)
-            self.sample_name.setText(upper)
-            self.sample_name.setCursorPosition(pos)
-            self.sample_name.blockSignals(False)
+    def _standard_names(self) -> list:
+        """Standards registered for this group (chemical standards table)."""
+        names = set()
+        session = get_session()
+        try:
+            group = session.get(AnalyticalGroup, self.group_id)
+            data = group.page_05_chemical_standards if group else {}
+            entries = data.get("standards", []) if isinstance(data, dict) else []
+            for entry in entries if isinstance(entries, list) else []:
+                name = str((entry or {}).get("sample", "")).strip().upper()
+                if name:
+                    names.add(name)
+            for standard in list_standards(session, self.group_id):
+                name = str(standard.sample_name or "").strip().upper()
+                if name:
+                    names.add(name)
+        finally:
+            session.close()
+        return sorted(names)
 
     def _current_sample_name(self) -> str:
-        return self.sample_name.text().strip().upper()
+        return str(self.sample_name.currentData() or "").strip().upper()
 
     # =========================================================================
     # Data Loading
     # =========================================================================
 
     def _load_elements(self):
-        """
-        Load element/display names from Page 3.
-        """
+        """Channels from Page 3, one per AR number."""
         session = get_session()
 
         try:
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for entry in group.page_03_channel:
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
-                    itg = str(entry.get("itg", "")).strip()
-
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                    if display_name:
-                        self.element_names.append(display_name)
+                self.channels = channel_labels(group.page_03_channel)
 
         finally:
             session.close()
 
     def _load_group_data_for_correction(self) -> dict:
-        """
-        Load Page 4 data for CorrectionEngine.
-        """
+        """Page 3 and Page 4 data for CorrectionEngine."""
         session = get_session()
 
         try:
@@ -386,7 +399,8 @@ class Job7RunPage(QWidget):
                 return {}
 
             return {
-                "page_04_drift": group.page_04_drift or {}
+                "page_03_channel": group.page_03_channel or [],
+                "page_04_drift": group.page_04_drift or {},
             }
 
         finally:
@@ -397,7 +411,7 @@ class Job7RunPage(QWidget):
     # =========================================================================
 
     def _update_table(self):
-        if not self.element_names:
+        if not self.channels:
             self.table.setRowCount(0)
             self.table.setColumnCount(0)
             self.status_label.setText(
@@ -406,65 +420,51 @@ class Job7RunPage(QWidget):
             return
 
         num_burns = len(self.results)
-        num_cols = 2 + num_burns
+        self.table.setRowCount(len(self.channels))
+        self.table.setColumnCount(2 + num_burns)
 
-        self.table.setRowCount(len(self.element_names))
-        self.table.setColumnCount(num_cols)
-
-        headers = ["Element", "AVE"]
-
-        for i in range(num_burns):
-            headers.append(f"N={i + 1}")
-
+        headers = ["Element", "AVE"] + [f"N={i + 1}" for i in range(num_burns)]
         self.table.setHorizontalHeaderLabels(headers)
-
-        self.table.setColumnWidth(0, 90)
-        self.table.setColumnWidth(1, 90)
-
-        for i in range(num_burns):
-            self.table.setColumnWidth(2 + i, 90)
 
         averages = self._calculate_averages()
 
-        for row, elem in enumerate(self.element_names):
-            elem_item = QTableWidgetItem(elem)
+        for row, channel in enumerate(self.channels):
+            ar_no = channel["ar_no"]
+            elem_item = QTableWidgetItem(channel["label"])
             elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setItem(row, 0, elem_item)
 
-            if elem in averages:
-                avg_item = QTableWidgetItem(f"{averages[elem]:.5f}")
+            if ar_no in averages:
+                avg_item = QTableWidgetItem(f"{averages[ar_no]:.5f}")
                 avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
                 self.table.setItem(row, 1, avg_item)
 
             for burn_index, burn in enumerate(self.results):
-                val = burn.get(elem, 0.0)
-
-                try:
-                    val_float = float(val)
-                except (TypeError, ValueError):
-                    val_float = 0.0
-
-                val_item = QTableWidgetItem(f"{val_float:.5f}")
+                if ar_no not in burn:
+                    continue
+                val_item = QTableWidgetItem(f"{float(burn[ar_no]):.5f}")
                 val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
                 self.table.setItem(row, 2 + burn_index, val_item)
 
         self.table.resizeRowsToContents()
 
     def _calculate_averages(self) -> dict:
+        """Average of each channel over the burns so far, keyed by AR number."""
         averages = {}
 
-        for elem in self.element_names:
+        for channel in self.channels:
+            ar_no = channel["ar_no"]
             values = []
 
             for burn in self.results:
-                if elem in burn:
+                if ar_no in burn:
                     try:
-                        values.append(float(burn[elem]))
+                        values.append(float(burn[ar_no]))
                     except (TypeError, ValueError):
                         pass
 
             if values:
-                averages[elem] = sum(values) / len(values)
+                averages[ar_no] = sum(values) / len(values)
 
         return averages
 
@@ -476,13 +476,26 @@ class Job7RunPage(QWidget):
     # Drift Correction
     # =========================================================================
 
-    def _apply_drift_correction(self, intensities: dict) -> dict:
+    def _apply_drift_correction(self, results: dict) -> dict:
+        """Manual 9.7: every intensity is a post-correction intensity (INT.2).
+
+        Returns one burn as {AR number: corrected intensity}. Drift correction is
+        applied per AR number, so channels that share a name keep their own values.
         """
-        Apply Page 4 drift correction using CorrectionEngine.
-        """
-        group_data = self._load_group_data_for_correction()
-        engine = CorrectionEngine(group_data)
-        return engine.apply_drift(intensities)
+        by_channel = results.get("channel_intensities")
+        if isinstance(by_channel, dict) and by_channel:
+            raw = {str(k): v for k, v in by_channel.items() if str(k).startswith("AR:")}
+        else:
+            data = results.get("intensities") or results.get("raw_adc") or {}
+            raw = {
+                f"AR:{channel['ar_no']}": data[channel["label"]]
+                for channel in self.channels
+                if channel["label"] in data
+            }
+
+        engine = CorrectionEngine(self._load_group_data_for_correction())
+        corrected = engine.apply_drift_by_channel(raw)
+        return {int(key[3:]): float(value) for key, value in corrected.items()}
 
     # =========================================================================
     # Actions
@@ -492,7 +505,7 @@ class Job7RunPage(QWidget):
         if self.worker and self.worker.isRunning():
             return
 
-        if not self.element_names:
+        if not self.channels:
             QMessageBox.warning(
                 self,
                 "No Elements",
@@ -507,15 +520,28 @@ class Job7RunPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Sample Required",
-                "Please enter the standard sample name."
+                "Please select a standard sample registered under Regression > "
+                "Chemical Standards."
             )
             return
+
+        if self._filed:
+            # Measuring the same standard again replaces what was filed (as 9.6 note 2).
+            self.results = []
+            self._filed = False
+            self.st_counter.setText("Burn: \u2014")
+            self._update_table()
 
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.sample_name.setEnabled(False)
+        self.n_spin.setEnabled(False)
+        self.index_edit.setEnabled(False)
 
-        self.status_label.setText(f"Starting working-curve measurement for {sample}...")
+        self.status_label.setText(
+            f"Starting burn {len(self.results) + 1} of {self.n_spin.value()} "
+            f"for {sample}..."
+        )
         self.progress_bar.setValue(0)
 
         self.worker = AnalysisWorker(
@@ -544,18 +570,8 @@ class Job7RunPage(QWidget):
         self.progress_bar.setValue(percent)
 
     def _on_result(self, results: dict):
-        """
-        Receive pre-correction intensities, apply Page 4 drift correction,
-        and store corrected values in the current sample burn table.
-        """
-        if "intensities" in results:
-            pre_corrected = results["intensities"]
-        elif "raw_adc" in results:
-            pre_corrected = results["raw_adc"]
-        else:
-            pre_corrected = results
-
-        corrected = self._apply_drift_correction(pre_corrected)
+        """One burn: drift-correct it, add it, and file the standard after the Nth."""
+        corrected = self._apply_drift_correction(results)
 
         self.an_count += 1
         self.tan_count += 1
@@ -563,13 +579,29 @@ class Job7RunPage(QWidget):
 
         self.results.append(corrected)
 
-        self.st_counter.setText(f"ST No.: {len(self.results)}")
+        self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
-
-        self.status_label.setText(
-            f"Burn {len(self.results)} complete for standard {self._current_sample_name()}."
-        )
         self.progress_bar.setValue(100)
+
+        total = self.n_spin.value()
+        sample = self._current_sample_name()
+        if len(self.results) >= total:
+            self._file_standard()
+        else:
+            self.status_label.setText(
+                f"Burn {len(self.results)} of {total} complete for standard {sample}. "
+                "Move to a new spot and press Start."
+            )
+
+    def _on_sample_changed(self, _index):
+        """A different standard starts a fresh set of burns."""
+        if self.worker and self.worker.isRunning():
+            return
+        self.results = []
+        self._filed = False
+        self.st_counter.setText("Burn: \u2014")
+        self._update_table()
+        self.status_label.setText("Ready. Press Start to measure the selected standard.")
 
     def _on_error(self, error_msg: str):
         QMessageBox.critical(self, "Analysis Error", error_msg)
@@ -593,8 +625,8 @@ class Job7RunPage(QWidget):
         if self.results:
             reply = QMessageBox.question(
                 self,
-                "Reset Current Standard",
-                "Clear burns for the currently selected standard?",
+                "Reset",
+                "Clear the burns of the current standard?",
                 QMessageBox.StandardButton.Yes |
                 QMessageBox.StandardButton.No
             )
@@ -603,66 +635,46 @@ class Job7RunPage(QWidget):
                 return
 
         self.results = []
-        self.st_counter.setText("ST No.: —")
+        self._filed = False
+        self.st_counter.setText("Burn: \u2014")
         self.sample_name.setEnabled(True)
+        self.n_spin.setEnabled(True)
+        self.index_edit.setEnabled(True)
         self._update_table()
-        self.status_label.setText("Current standard reset.")
+        self.status_label.setText("Reset. Ready for the next standard.")
 
     # =========================================================================
     # Store Standard
     # =========================================================================
 
-    def _on_store_standard(self):
+    def _file_standard(self):
+        """Manual 9.7 step 7: after N burns the average (AVE) is filed automatically."""
         sample = self._current_sample_name()
-
-        if not sample:
-            QMessageBox.warning(
-                self,
-                "Sample Required",
-                "Please enter a standard sample name before storing."
-            )
-            return
-
-        if not self.results:
-            QMessageBox.warning(
-                self,
-                "No Data",
-                "No burns are available. Run Start at least once before storing."
-            )
-            return
-
         averages = self._calculate_averages()
 
-        if not averages:
-            QMessageBox.warning(
-                self,
-                "No Data",
-                "No valid average intensities are available."
-            )
+        if not sample or not averages:
+            self.status_label.setText("No valid average intensities to file.")
             return
 
-        saved = self._save_standard_measurement(sample, averages, len(self.results))
+        if not self._save_standard_measurement(sample, averages, len(self.results)):
+            self.status_label.setText("The standard could not be filed.")
+            return
 
-        if saved:
-            QMessageBox.information(
-                self,
-                "Stored",
-                f"Working-curve measurement stored successfully.\n\n"
-                f"Sample: {sample}\n"
-                f"Burns: {len(self.results)}"
-            )
-
-            self.results = []
-            self.st_counter.setText("ST No.: —")
-            self.sample_name.setText("")
-            self.sample_name.setEnabled(True)
-            self._update_table()
-            self.status_label.setText("Standard stored. Enter next standard sample.")
+        self._filed = True
+        self.sample_name.setEnabled(True)
+        self.n_spin.setEnabled(True)
+        self.index_edit.setEnabled(True)
+        self.status_label.setText(
+            f"File Completed: standard {sample}, {len(self.results)} burn(s). "
+            "Set the next standard."
+        )
 
     def _save_standard_measurement(self, sample: str, averages: dict, burn_count: int) -> bool:
-        """
-        Save or overwrite Job 7 measured IDC values into:
-            AnalyticalGroup.page_05_wc_measurements
+        """Save (or replace) the averaged corrected intensities of one standard.
+
+        averages is {AR number: AVE}. The record keeps them by AR number
+        (channel_intensities), and by element name only for names that belong to
+        one channel, because the regression tables are keyed by name.
         """
         session = get_session()
 
@@ -672,68 +684,43 @@ class Job7RunPage(QWidget):
             if not group:
                 return False
 
-            data = group.page_05_wc_measurements or {}
+            name_counts = {}
+            for channel in self.channels:
+                key = channel["label"].strip().upper()
+                name_counts[key] = name_counts.get(key, 0) + 1
 
+            by_channel = {f"AR:{ar}": float(value) for ar, value in averages.items()}
+            by_name = {}
+            for channel in self.channels:
+                if name_counts[channel["label"].strip().upper()] == 1 and channel["ar_no"] in averages:
+                    by_name[channel["label"]] = float(averages[channel["ar_no"]])
+
+            data = group.page_05_wc_measurements or {}
             if not isinstance(data, dict):
                 data = {}
-
             measurements = data.get("measurements", [])
-
             if not isinstance(measurements, list):
                 measurements = []
-
-            existing_index = None
-
-            for idx, entry in enumerate(measurements):
-                existing_sample = str(entry.get("sample", "")).strip().upper()
-
-                if existing_sample == sample:
-                    existing_index = idx
-                    break
-
-            if existing_index is not None:
-                reply = QMessageBox.question(
-                    self,
-                    "Overwrite Standard",
-                    f"Standard sample '{sample}' already exists.\n\nOverwrite it?",
-                    QMessageBox.StandardButton.Yes |
-                    QMessageBox.StandardButton.No
-                )
-
-                if reply != QMessageBox.StandardButton.Yes:
-                    return False
-
-            clean_intensities = {}
-
-            for elem, value in averages.items():
-                try:
-                    clean_intensities[elem] = float(value)
-                except (TypeError, ValueError):
-                    clean_intensities[elem] = 0.0
 
             record = {
                 "sample": sample,
                 "burns": int(burn_count),
-                "intensities": clean_intensities,
+                "index": self.index_edit.text().strip(),
+                "intensities": by_name,
+                "channel_intensities": by_channel,
             }
 
-            if existing_index is not None:
-                measurements[existing_index] = record
-            else:
-                measurements.append(record)
-
+            measurements = [
+                entry for entry in measurements
+                if str(entry.get("sample", "")).strip().upper() != sample
+            ]
+            measurements.append(record)
             data["measurements"] = measurements
 
             group.page_05_wc_measurements = data
             session.commit()
 
-            upsert_measurement(
-                session,
-                self.group_id,
-                sample,
-                clean_intensities,
-                burn_count,
-            )
+            upsert_measurement(session, self.group_id, sample, by_name, burn_count)
 
             return True
 
