@@ -158,3 +158,40 @@ class PageBehaviourTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActivatedCurveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def make_page(self, rows):
+        with patch.object(WorkingCurvePage, "_load", lambda self: None):
+            page = WorkingCurvePage(Mock(), 1, "G")
+        page._populate_table(rows)
+        page._show_msg = Mock()
+        return page
+
+    def test_table_starts_with_the_ar_number_as_the_manual_shows(self):
+        page = self.make_page([fresh(1, 1, "FE", True), fresh(2, 5, "MN")])
+
+        self.assertEqual(page.HEADERS[:2], ["AR-No.", "NAME"])
+        self.assertEqual(page.table.item(1, page.COL_AR).text(), "2")
+
+    def test_activated_curve_fills_the_row_of_a_unique_name(self):
+        page = self.make_page([fresh(1, 5, "MN"), fresh(2, 7, "CU")])
+
+        page._show_activated_curve("CU", (0.0, 0.5, 2.0, -1.0))
+
+        self.assertEqual(page.table.item(1, page.COL_C).text(), "2.00000000")
+        self.assertEqual(page.table.item(1, page.COL_D).text(), "-1.00000000")
+        self.assertEqual(page.table.item(0, page.COL_C).text(), "1.00000000")
+
+    def test_activated_curve_is_not_applied_to_a_channel_skip_name(self):
+        page = self.make_page([fresh(1, 5, "MN"), fresh(2, 6, "MN")])
+
+        page._show_activated_curve("MN", (0.0, 0.0, 9.0, 0.0))
+
+        self.assertEqual(page.table.item(0, page.COL_C).text(), "1.00000000")
+        self.assertEqual(page.table.item(1, page.COL_C).text(), "1.00000000")
+        self.assertIn("channel skip", page._show_msg.call_args.args[1])

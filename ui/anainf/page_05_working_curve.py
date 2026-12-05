@@ -46,7 +46,15 @@ from PyQt6.QtWidgets import (
     QAbstractItemView
 )
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
 
+from ui.analysis.job_page_style import (
+    PRIMARY,
+    SECONDARY_BUTTON,
+    _filled_button,
+    style_table,
+)
+from ui.theme import COLORS
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.persistence.working_curve_repository import (
@@ -55,6 +63,66 @@ from core.persistence.working_curve_repository import (
     retire_curve,
     update_active_curve_coefficients,
 )
+
+
+def restyle_working_curve_page(page) -> None:
+    """Give Page 5 the application's look (same as the drift job pages)."""
+    page.setStyleSheet("")
+    palette = page.palette()
+    palette.setColor(page.backgroundRole(), Qt.GlobalColor.white)
+    page.setPalette(palette)
+
+    page._title_bar.setFixedHeight(40)
+    page._title_bar.setContentsMargins(14, 0, 0, 0)
+    page._title_bar.setStyleSheet(
+        f"background:{COLORS['shell']};color:{COLORS['shell_text']};"
+        "font-size:12pt;font-weight:700;"
+    )
+    page._outer.setFrameShape(QFrame.Shape.NoFrame)
+    page._outer.setStyleSheet(f"background:{COLORS['canvas']};")
+    page._outer.layout().setContentsMargins(18, 14, 18, 10)
+    page._outer.layout().setSpacing(10)
+
+    page._page_title.setFixedHeight(30)
+    page._page_title.setStyleSheet(
+        f"QLabel{{background:transparent;color:{COLORS['shell']};"
+        "font-size:11pt;font-weight:700;border:none;}"
+    )
+    page._note.setFixedHeight(46)
+    page._note.setStyleSheet(
+        f"QLabel{{background:{COLORS['blue_soft']};color:{COLORS['shell']};"
+        f"border:1px solid {COLORS['border']};border-radius:6px;"
+        "padding:8px 12px;font-size:10pt;}}"
+    )
+    page._versions_title.setStyleSheet(
+        f"color:{COLORS['muted']};font-size:9pt;font-weight:700;background:transparent;"
+    )
+    page._info_label.setStyleSheet(
+        f"color:{COLORS['muted']};font-size:9pt;background:transparent;border:none;"
+    )
+
+    style_table(page.table)
+    page.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+    page.table.verticalHeader().setDefaultSectionSize(30)
+    header = page.table.horizontalHeader()
+    for col in range(len(page.HEADERS)):
+        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+    style_table(page.curve_versions)
+    page.curve_versions.verticalHeader().setDefaultSectionSize(28)
+    page.curve_versions.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+
+    page._btn_bar.setStyleSheet("background:transparent;")
+    page._btn_bar.layout().setContentsMargins(18, 4, 18, 12)
+    page._btn_bar.layout().setSpacing(8)
+    for button in page.findChildren(QPushButton):
+        button.setProperty("keepStyle", True)
+        button.setFixedHeight(32)
+        button.setMinimumWidth(96)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        if button.text() == "OK":
+            button.setStyleSheet(_filled_button(*PRIMARY))
+        else:
+            button.setStyleSheet(SECONDARY_BUTTON)
 
 
 CURVE_KEYS = ("a", "b", "c", "d", "yn", "norm", "skip", "point")
@@ -155,19 +223,21 @@ def skip_rule_problems(rows: list) -> list:
 
 class WorkingCurvePage(QWidget):
 
-    COL_ELE = 0
+    COL_AR = 0
     COL_NAME = 1
-    COL_A = 2
-    COL_B = 3
-    COL_C = 4
-    COL_D = 5
-    COL_YN = 6
-    COL_SKIP = 7
-    COL_POINT = 8
+    COL_ELE = 2
+    COL_A = 3
+    COL_B = 4
+    COL_C = 5
+    COL_D = 6
+    COL_YN = 7
+    COL_SKIP = 8
+    COL_POINT = 9
 
     HEADERS = [
-        "ELE",
+        "AR-No.",
         "NAME",
+        "ELE",
         "a",
         "b",
         "c",
@@ -195,6 +265,7 @@ class WorkingCurvePage(QWidget):
 
         self._build_ui()
         self._load()
+        restyle_working_curve_page(self)
 
     # =========================================================================
     # UI
@@ -216,6 +287,7 @@ class WorkingCurvePage(QWidget):
             "font:bold 10pt Arial;"
         )
         root.addWidget(bar)
+        self._title_bar = bar
 
         # ── Outer Frame ──────────────────────────────────────────────────
         outer = QFrame()
@@ -224,6 +296,7 @@ class WorkingCurvePage(QWidget):
         outer.setLineWidth(2)
         outer.setStyleSheet("background:#d4d0c8;")
         root.addWidget(outer, stretch=1)
+        self._outer = outer
 
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(14, 14, 14, 10)
@@ -243,6 +316,7 @@ class WorkingCurvePage(QWidget):
             "}"
         )
         outer_layout.addWidget(title)
+        self._page_title = title
 
         # ── Help Note ────────────────────────────────────────────────────
         note = QLabel(
@@ -261,6 +335,7 @@ class WorkingCurvePage(QWidget):
             "}"
         )
         outer_layout.addWidget(note)
+        self._note = note
 
         # ── Table ────────────────────────────────────────────────────────
         self.table = QTableWidget()
@@ -309,8 +384,9 @@ class WorkingCurvePage(QWidget):
         header.setHighlightSections(False)
         header.setStretchLastSection(True)
 
-        self.table.setColumnWidth(self.COL_ELE, 70)
+        self.table.setColumnWidth(self.COL_AR, 70)
         self.table.setColumnWidth(self.COL_NAME, 80)
+        self.table.setColumnWidth(self.COL_ELE, 80)
         self.table.setColumnWidth(self.COL_A, 105)
         self.table.setColumnWidth(self.COL_B, 105)
         self.table.setColumnWidth(self.COL_C, 105)
@@ -335,7 +411,8 @@ class WorkingCurvePage(QWidget):
             "QHeaderView::section{background:#0078d7;color:white;font-weight:bold;}"
         )
         self.curve_versions.setMaximumHeight(150)
-        outer_layout.addWidget(QLabel("WORKING CURVE VERSIONS"))
+        self._versions_title = QLabel("WORKING CURVE VERSIONS")
+        outer_layout.addWidget(self._versions_title)
         outer_layout.addWidget(self.curve_versions)
 
         version_buttons = QHBoxLayout()
@@ -378,6 +455,7 @@ class WorkingCurvePage(QWidget):
             "}"
         )
         ctrl_layout.addWidget(info_lbl)
+        self._info_label = info_lbl
 
         outer_layout.addLayout(ctrl_layout)
 
@@ -409,6 +487,7 @@ class WorkingCurvePage(QWidget):
         nav.addWidget(cancel_btn)
 
         root.addWidget(btn_bar)
+        self._btn_bar = btn_bar
 
     # =========================================================================
     # Styles
@@ -575,6 +654,13 @@ class WorkingCurvePage(QWidget):
         for row_idx, row_data in enumerate(rows):
             self._set_text_cell(
                 row_idx,
+                self.COL_AR,
+                self._row_ar[row_idx],
+                editable=False
+            )
+
+            self._set_text_cell(
+                row_idx,
                 self.COL_ELE,
                 str(row_data.get("ele", row_data.get("element", ""))),
                 editable=False
@@ -647,7 +733,8 @@ class WorkingCurvePage(QWidget):
                 item = self.table.item(row_idx, col)
                 if item is not None:
                     item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
-                    item.setBackground(Qt.GlobalColor.lightGray)
+                    item.setBackground(QColor(COLORS['surface_alt']))
+                    item.setForeground(QColor(COLORS['muted']))
 
     def _set_text_cell(self, row: int, col: int, text: str, editable: bool = True):
         item = QTableWidgetItem(str(text))
@@ -658,7 +745,8 @@ class WorkingCurvePage(QWidget):
         if editable:
             flags |= Qt.ItemFlag.ItemIsEditable
         else:
-            item.setBackground(Qt.GlobalColor.lightGray)
+            item.setBackground(QColor(COLORS['surface_alt']))
+            item.setForeground(QColor(COLORS['muted']))
 
         item.setFlags(flags)
         self.table.setItem(row, col, item)
@@ -740,10 +828,50 @@ class WorkingCurvePage(QWidget):
             return
         session = get_session()
         try:
-            activate_curve(session, curve_id)
+            curve = activate_curve(session, curve_id)
+            element = str(curve.element_key or "").strip().upper()
+            values = None
+            if curve.coefficients:
+                first = curve.coefficients[0]
+                values = (first.a, first.b, first.c, first.d)
         finally:
             session.close()
         self._load_curve_versions()
+        self._show_activated_curve(element, values)
+
+    def _show_activated_curve(self, element: str, values):
+        """The activated curve is the one the analysis uses, so show it in the table.
+
+        Curves are filed by element NAME, so only a name that belongs to one
+        channel can take it; the two rows of a channel skip are typed by hand.
+        """
+        if values is None:
+            return
+        rows = [
+            row for row in range(self.table.rowCount())
+            if self._cell_text(row, self.COL_NAME).strip().upper() == element
+        ]
+        if len(rows) != 1:
+            if len(rows) > 1:
+                self._show_msg(
+                    "Working Curve",
+                    f"{element} is on {len(rows)} channels (channel skip). Curve versions "
+                    "are filed by element name, so enter a, b, c and d for each of its "
+                    "rows here by hand.",
+                    QMessageBox.Icon.Warning,
+                )
+            return
+        row = rows[0]
+        self._updating_table = True
+        for col, value in zip((self.COL_A, self.COL_B, self.COL_C, self.COL_D), values):
+            item = self.table.item(row, col)
+            if item is not None:
+                item.setText(self._normalize_float_text(value, "0.00000000", 8))
+        self._updating_table = False
+        self._show_msg(
+            "Working Curve",
+            f"Curve loaded into the table for {element}. Click OK to save it."
+        )
 
     def _retire_selected_curve(self):
         curve_id = self._selected_curve_id()
