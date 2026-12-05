@@ -33,6 +33,8 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
+from ui.analysis.job_page_style import restyle_job_page
+from core.analysis.channel_identity import channel_labels
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from core.persistence.models import (
@@ -82,6 +84,8 @@ class JobXRunPage(QWidget):
         self.product_names = self._load_products()
         self._build_ui()
         self._update_table()
+        restyle_job_page(self)
+        self.product_combo.setMaximumWidth(16777215)
 
     # =========================================================================
     # UI
@@ -158,7 +162,7 @@ class JobXRunPage(QWidget):
         outer_layout.addWidget(self.status_label)
 
         # ── ST Counter ───────────────────────────────────────────────────
-        self.st_counter = QLabel("ST No.: —")
+        self.st_counter = QLabel("Burn: —")
         self.st_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.st_counter.setStyleSheet("font:bold 9pt Arial; color:#555555;")
         outer_layout.addWidget(self.st_counter)
@@ -216,10 +220,12 @@ class JobXRunPage(QWidget):
 
         self.an_label = QLabel("AN: 0")
         self.an_label.setStyleSheet("font:9pt Arial; color:black;")
+        self.an_label.setVisible(False)
         footer_layout.addWidget(self.an_label)
 
         self.tan_label = QLabel("TAN: 0")
         self.tan_label.setStyleSheet("font:9pt Arial; color:black;")
+        self.tan_label.setVisible(False)
         footer_layout.addWidget(self.tan_label)
 
         footer_layout.addStretch()
@@ -368,15 +374,12 @@ class JobXRunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and isinstance(group.page_03_channel, list):
-                for entry in group.page_03_channel:
-                    name = str(entry.get("name", "")).strip()
-                    ele = str(entry.get("ele", "")).strip()
-                    itg = str(entry.get("itg", "")).strip()
-
-                    display_name = name or ele or (f"ITG{itg}" if itg else "")
-
-                    if display_name:
-                        self.element_names.append(display_name)
+                # one row per element NAME: a channel skip (two AR rows with
+                # one name) gives a single result
+                for channel in channel_labels(group.page_03_channel):
+                    label = str(channel["label"]).strip()
+                    if label and label not in self.element_names:
+                        self.element_names.append(label)
 
         finally:
             session.close()
@@ -451,13 +454,18 @@ class JobXRunPage(QWidget):
     # Correction Pipeline
     # =========================================================================
 
-    def _apply_content_pipeline(self, intensities: dict) -> dict:
+    def _apply_content_pipeline(self, results: dict) -> dict:
+        """Full correction chain for one burn.
+
+        The worker's AR-keyed intensities ("AR:n") go through the AR chain, which
+        merges a channel skip into one content per NAME. Name-keyed input (old
+        callers) still uses the name chain.
         """
-        Apply complete Job X correction pipeline.
-        """
-        group_data = self._load_group_data_for_correction()
-        engine = CorrectionEngine(group_data)
-        return engine.apply_all(intensities)
+        engine = CorrectionEngine(self._load_group_data_for_correction())
+        by_channel = results.get("channel_intensities") if isinstance(results, dict) else None
+        if isinstance(by_channel, dict) and by_channel:
+            return engine.apply_all_by_channel(by_channel)
+        return engine.apply_all(results)
 
     def _display_element_names(self) -> list:
         """
@@ -497,7 +505,7 @@ class JobXRunPage(QWidget):
             return list(self.element_names)
 
         ordered.sort(key=lambda x: x[0])
-        return [name for _, name in ordered]
+        return list(dict.fromkeys(name for _, name in ordered))
 
     def _format_value_for_element(self, elem: str, value) -> str:
         """
@@ -508,6 +516,7 @@ class JobXRunPage(QWidget):
 
         deci = 0
         magn = 0
+        fig = 0
 
         if isinstance(page8, dict) and isinstance(page8.get("rows"), list):
             for row in page8["rows"]:
@@ -524,9 +533,14 @@ class JobXRunPage(QWidget):
                     except (TypeError, ValueError):
                         magn = 0
 
+                    try:
+                        fig = int(float(str(row.get("fig", "0")).strip() or "0"))
+                    except (TypeError, ValueError):
+                        fig = 0
+
                     break
 
-        return CorrectionEngine.format_value(value, deci=deci, magn=magn)
+        return CorrectionEngine.format_value(value, deci=deci, magn=magn, fig=fig)
 
     # =========================================================================
     # Table
@@ -682,7 +696,7 @@ class JobXRunPage(QWidget):
         else:
             pre_corrected = results
 
-        final_content = self._apply_content_pipeline(pre_corrected)
+        final_content = self._apply_content_pipeline(results)
 
         group_data = self._load_group_data_for_correction()
         flags = evaluate_element_flags(
@@ -707,7 +721,7 @@ class JobXRunPage(QWidget):
         self.results.append(final_content)
         self._last_flags = flags
 
-        self.st_counter.setText(f"ST No.: {len(self.results)}")
+        self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
 
         self.status_label.setText(
@@ -747,7 +761,7 @@ class JobXRunPage(QWidget):
                 return
 
         self.results = []
-        self.st_counter.setText("ST No.: —")
+        self.st_counter.setText("Burn: —")
         self.sample_name.setEnabled(True)
         self._update_table()
         self.status_label.setText("Reset. Ready for new sample.")
