@@ -38,6 +38,20 @@ from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup, MasterElement
 
 
+INPUT_GUIDE = (
+    "What to enter (manual 5.6):" + chr(10) +
+    "ITG - pick the channel; ELE fills in by itself." + chr(10) +
+    "NAME - the element name used in reports, up to 5 characters, case "
+    "sensitive." + chr(10) +
+    "SEQ - the sequence (1, 2 or 3) that measures this channel." + chr(10) +
+    "ISE Ref - 0 for constant-time integration, or the ITG of the internal "
+    "standard element. Internal standards must be the first rows." + chr(10) +
+    "Channel skip - enter the low-content and high-content entries on two "
+    "consecutive rows (two ITGs, or the same ITG twice) with exactly the "
+    "same NAME."
+)
+
+
 def selected_itg_numbers(data: list[dict]) -> list[int]:
     """Return valid selected ITG numbers in their saved analytical order."""
     selected = []
@@ -55,6 +69,7 @@ def selected_itg_numbers(data: list[dict]) -> list[int]:
 def validate_channel_data(data: list[dict]) -> tuple[bool, str]:
     """Validate selected ITGs and their sequence assignments."""
     selected_count = 0
+    selected_itgs = set()
 
     for index, entry in enumerate(data or []):
         if not isinstance(entry, dict):
@@ -62,6 +77,14 @@ def validate_channel_data(data: list[dict]) -> tuple[bool, str]:
 
         raw_itg = entry.get("itg")
         if raw_itg in (None, ""):
+            # A row without an ITG is not saved, so anything typed in it
+            # would be lost silently.
+            if str(entry.get("seq", "")).strip() or str(entry.get("name", "")).strip():
+                return (
+                    False,
+                    f"AR-No. {index + 1}: choose an ITG, or clear NAME and SEQ "
+                    "on this row.",
+                )
             continue
 
         try:
@@ -76,6 +99,7 @@ def validate_channel_data(data: list[dict]) -> tuple[bool, str]:
             )
 
         selected_count += 1
+        selected_itgs.add(itg)
 
         seq = str(entry.get("seq", "")).strip()
         if seq not in {"1", "2", "3"}:
@@ -84,7 +108,103 @@ def validate_channel_data(data: list[dict]) -> tuple[bool, str]:
     if selected_count == 0:
         return False, "Select at least one analytical channel before continuing."
 
-    return True, ""
+    # Internal standard (manual 5.6): ISE is 0 (constant-time integration) or
+    # the ITG of an internal standard element that is itself analysed here.
+    # Otherwise the analysis cannot form the ratio and would silently report a
+    # wrong value.
+    for index, entry in enumerate(data or []):
+        if not isinstance(entry, dict) or entry.get("itg") in (None, ""):
+            continue
+        try:
+            ise = int(entry.get("ise_ref", 0) or 0)
+        except (TypeError, ValueError):
+            ise = 0
+        if ise <= 0:
+            continue
+        if ise == int(entry["itg"]):
+            return (
+                False,
+                f"AR-No. {index + 1}: an element cannot be its own internal standard.",
+            )
+        if ise not in selected_itgs:
+            return (
+                False,
+                f"AR-No. {index + 1}: internal standard ITG {ise} must also be "
+                "one of the selected analytical channels.",
+            )
+
+    return _check_order_rules(data)
+
+
+def _check_order_rules(data) -> tuple[bool, str]:
+    """Row-order rules from manual 5.6 and 5.8 (input already range-checked)."""
+    rows = []
+    for index, entry in enumerate(data or []):
+        if not isinstance(entry, dict) or entry.get("itg") in (None, ""):
+            continue
+        try:
+            ise = int(entry.get("ise_ref", 0) or 0)
+        except (TypeError, ValueError):
+            ise = 0
+        rows.append({
+            "ar": index + 1,
+            "itg": int(entry["itg"]),
+            "name": str(entry.get("name", "")).strip(),
+            "ise": ise,
+        })
+
+    # Internal standard elements "must be the first elements of the list".
+    referenced = {row["ise"] for row in rows if row["ise"] > 0}
+    seen_other = None
+    for row in rows:
+        is_standard = row["itg"] in referenced and row["ise"] == 0
+        if not is_standard:
+            seen_other = seen_other or row
+        elif seen_other is not None:
+            return (
+                False,
+                f"AR-No. {row['ar']}: internal standard elements must be the "
+                f"first rows of the list, before AR-No. {seen_other['ar']}.",
+            )
+
+    # Channel skip: two entries of one element, entered one after the other,
+    # with exactly the same NAME (low-content entry first).
+    def check_pairs(key, label, skip_blank=False):
+        groups = {}
+        for position, row in enumerate(rows):
+            value = row[key]
+            if skip_blank and not value:
+                continue
+            groups.setdefault(value, []).append((position, row))
+        for value, members in groups.items():
+            if len(members) == 1:
+                continue
+            ars = ", ".join(str(row["ar"]) for _, row in members)
+            if len(members) > 2:
+                return (
+                    False,
+                    f"{label} {value} is on AR-No. {ars}. A channel skip uses "
+                    "exactly two rows.",
+                )
+            (first_pos, first), (second_pos, second) = members
+            if second_pos != first_pos + 1:
+                return (
+                    False,
+                    f"{label} {value} is on AR-No. {ars}. The two entries of a "
+                    "channel skip must be on consecutive rows.",
+                )
+            if first["name"] != second["name"]:
+                return (
+                    False,
+                    f"AR-No. {first['ar']} and {second['ar']} are a channel skip: "
+                    "both entries must have exactly the same NAME.",
+                )
+        return True, ""
+
+    ok, message = check_pairs("itg", "ITG")
+    if not ok:
+        return False, message
+    return check_pairs("name", "NAME", skip_blank=True)
 
 
 class ChannelPage(QWidget):
@@ -376,10 +496,10 @@ class ChannelPage(QWidget):
         ctrl_layout.addWidget(btn_clear)
 
         ctrl_layout.addStretch()
+        main_layout.addLayout(ctrl_layout)
 
-        info_lbl = QLabel(
-            "ISE Ref: 0 = No internal standard. Select an ITG number to ratio against."
-        )
+        info_lbl = QLabel(INPUT_GUIDE)
+        info_lbl.setWordWrap(True)
         info_lbl.setStyleSheet(
             "QLabel{"
             "color:#666666;"
@@ -388,9 +508,7 @@ class ChannelPage(QWidget):
             "background:#d4d0c8;"
             "}"
         )
-        ctrl_layout.addWidget(info_lbl)
-
-        main_layout.addLayout(ctrl_layout)
+        main_layout.addWidget(info_lbl)
         main_layout.addStretch()
 
         # ── Bottom Navigation ─────────────────────────────────────────────
@@ -403,10 +521,10 @@ class ChannelPage(QWidget):
         nav.setSpacing(4)
 
         for text, slot in [
-            ("1:OK", self._on_ok),
-            ("2:Next", self._on_next),
-            ("3:Pre.", self._on_pre),
-            ("4:Print", self._on_print),
+            ("OK", self._on_ok),
+            ("Next", self._on_next),
+            ("Pre.", self._on_pre),
+            ("Print", self._on_print),
         ]:
             btn = QPushButton(text)
             btn.setStyleSheet(self._button_style())
@@ -415,7 +533,7 @@ class ChannelPage(QWidget):
 
         nav.addStretch()
 
-        cancel_btn = QPushButton("9:Cancel")
+        cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet(self._button_style())
         cancel_btn.clicked.connect(self._on_cancel)
         nav.addWidget(cancel_btn)
@@ -602,10 +720,10 @@ class ChannelPage(QWidget):
                 itg_index = row["itg"].findData(itg_lookup)
                 row["itg"].setCurrentIndex(itg_index if itg_index >= 0 else 0)
 
-            if ele_val:
-                row["ele"].setText(ele_val)
-            elif itg_val:
-                row["ele"].setText(self._itg_to_ele.get(itg_val, ""))
+            # Master Elements is the source of the name; a saved copy can be
+            # stale if the element was renamed there afterwards.
+            if itg_val:
+                row["ele"].setText(self._itg_to_ele.get(itg_val, ele_val))
             else:
                 row["ele"].setText("")
 
@@ -674,6 +792,8 @@ class ChannelPage(QWidget):
             {
                 "itg": row["itg"].currentData(),
                 "seq": row["seq"].currentText().strip(),
+                "name": row["name"].text().strip() if "name" in row else "",
+                "ise_ref": row["ise"].currentData() if "ise" in row else 0,
             }
             for row in self._rows
         ]
@@ -764,8 +884,7 @@ class ChannelPage(QWidget):
         # print("[PAGE3 DEBUG] Cancel clicked.", flush=True)
 
         if self._show_question("Cancel", "Discard changes?"):
-            self._load()
-            self._on_pre()
+            self.main_window._show_home_content()
 
     # =========================================================================
     # Message Boxes

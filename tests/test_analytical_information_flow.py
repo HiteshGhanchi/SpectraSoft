@@ -33,9 +33,8 @@ class AnalyticalInformationFlowTests(unittest.TestCase):
     def test_same_itg_can_repeat_for_channel_skip(self):
         valid, message = validate_channel_data(
             [
-                {"itg": "4", "seq": "1"},
-                {"itg": "4", "seq": "2"},
-                {"itg": "4", "seq": "1"},
+                {"itg": "4", "seq": "1", "name": "C"},
+                {"itg": "4", "seq": "1", "name": "C"},
             ]
         )
 
