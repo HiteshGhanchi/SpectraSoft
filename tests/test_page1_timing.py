@@ -40,3 +40,34 @@ def test_burn_sequence_converts_manual_example_to_real_time():
     assert ("prespark", 9, 3000) in controller.calls
     assert ("integrate", 4000, [{"seq": "1", "itg": 1, "ele": "FE"}]) in controller.calls
     assert ("clean", 400) in controller.calls
+
+
+def test_argon_flush_runs_once_then_prespark_and_integration_for_every_sequence():
+    """One Ar flush for the whole analysis (manual 5.4), not one per sequence."""
+    controller = FakeController()
+    engine = SequenceEngine(controller)
+    page1 = {
+        "purge_seq1": "20",
+        "source_seq1": "9: Normal Spark",
+        "source_seq2": "A: High Power Spark",
+        "source_seq3": "0: Fatigue Lamp",
+        "preburn_seq1": "30", "preburn_seq2": "20", "preburn_seq3": "10",
+        "integ_seq1": "20", "integ_seq2": "30", "integ_seq3": "10",
+        "clean_value": "0",
+    }
+    channels = [
+        {"seq": "1", "itg": 1, "ele": "FE"},
+        {"seq": "2", "itg": 2, "ele": "C"},
+        {"seq": "3", "itg": 3, "ele": "SI"},
+    ]
+
+    with mock.patch("core.hardware.sequence_engine.time.sleep"):
+        engine.execute_full_sequence(page1, channels)
+
+    names = [call[0] for call in controller.calls]
+    assert names.count("argon_purge") == 1
+    assert controller.calls.index(("argon_purge", 2.0)) < names.index("prespark")
+    assert [c for c in controller.calls if c[0] == "prespark"] == [
+        ("prespark", 9, 3000), ("prespark", 0xA, 2000), ("prespark", 0, 1000),
+    ]
+    assert names.count("integrate") == 3

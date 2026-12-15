@@ -210,7 +210,7 @@ Clean
 ```
 
 Purge is only editable for SEQ1 because the current sequence engine uses one
-purge value before every active sequence. The clean time is only editable in
+purge value once, before the first active sequence. The clean time is only editable in
 the CLEAN column.
 
 ## 1.3 Hitesh's Page 1 entries
@@ -219,7 +219,7 @@ For this low-alloy steel method, Hitesh enters the following teaching data:
 
 | Field | Value entered | Reason in the story |
 |---|---:|---|
-| Purge | `3` | Replace air around the spark stand before each active sequence |
+| Purge | `3` | Replace air around the spark stand once, before the first active sequence |
 | SEQ1 source | `1: Normal Spark` | General alloy-line measurement |
 | SEQ1 preburn | `200` | Stabilize the discharge before reading |
 | SEQ1 integ. | `300` | Collect the analytical signal |
@@ -299,10 +299,11 @@ When the current sequence engine runs, it performs this high-level flow:
 ```text
 Reset
     ↓
+Argon purge (once, before the first active sequence)
+    ↓
 For SEQ1, SEQ2, SEQ3:
     if integration == 0: skip the sequence
     otherwise:
-        argon purge
         prespark using the selected source code
         integrate the Page 3 channels assigned to that sequence
     ↓
@@ -321,8 +322,6 @@ The semantic controller calls are therefore:
 
 ```text
 reset()
-
-argon_purge(3.0)
 
 argon_purge(3.0)
 
@@ -827,11 +826,11 @@ The resulting flow is:
 ```text
 Reset
     ↓
-SEQ1 purge + source 0x1 + preburn 200 ms
+Argon purge (once) + SEQ1 source 0x1 + preburn 200 ms
     ↓
 Read FE, SI (AR3), SI (AR5), MN1, NI1, CR1, MO
     ↓
-SEQ2 purge + source 0x2 + preburn 150 ms
+SEQ2 source 0x2 + preburn 150 ms (no second purge)
     ↓
 Read C, then SI (AR4)
     ↓

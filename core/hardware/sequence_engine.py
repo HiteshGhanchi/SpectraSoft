@@ -100,6 +100,7 @@ class SequenceEngine:
 
         seq_keys = {"1": "seq1", "2": "seq2", "3": "seq3"}
         purge_sec = page1_seconds(page1_data.get("purge_seq1", 30))
+        purged = False
 
         for seq_num, seq_key in seq_keys.items():
             self._progress(f"Sequence {seq_num}...", 10 + int(seq_num) * 20)
@@ -115,10 +116,14 @@ class SequenceEngine:
                 self._progress(f"SEQ{seq_num} skipped (integ=0)", 10 + int(seq_num) * 20)
                 continue
 
-            if not self.execute_argon_purge(purge_sec):
-                self._progress(f"Argon purge failed in SEQ{seq_num}", 0)
-                return all_results
-            time.sleep(0.2)
+            # Manual 5.4: one Ar flush time for the whole analysis. Flush once,
+            # before the first active sequence, not before every sequence.
+            if not purged:
+                if not self.execute_argon_purge(purge_sec):
+                    self._progress(f"Argon purge failed in SEQ{seq_num}", 0)
+                    return all_results
+                purged = True
+                time.sleep(0.2)
 
             if not self.execute_prespark(source_code, preburn_ms):
                 self._progress(f"Prespark failed in SEQ{seq_num}", 0)
