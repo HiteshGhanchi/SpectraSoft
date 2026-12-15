@@ -169,3 +169,22 @@ def test_healthy_internal_standard_signal_passes():
 def test_no_check_when_the_internal_standard_method_is_not_used():
     rows = [dict(ROWS[0]), dict(ROWS[1], ise_ref=0)]
     assert internal_standard_signal_problem(rows, {"AR:1": 0, "AR:2": 0}) is None
+
+
+def test_connect_puts_hv_back_after_standby_when_it_is_on(configured):
+    hv.high_voltage_state.set(True)
+    transport = FakeTransport()
+    controller = UARTSpectrometerController(transport)
+
+    assert controller.connect()
+
+    assert transport.commands[:4] == ["O,A,C2", "O,A,9E", "O,A,00", "O,B,16"]
+    assert transport.commands[4:] == ["O,B,41"]
+
+
+def test_connect_leaves_hv_alone_when_it_is_off(configured):
+    transport = FakeTransport()
+
+    assert UARTSpectrometerController(transport).connect()
+
+    assert transport.commands == ["O,A,C2", "O,A,9E", "O,A,00", "O,B,16"]

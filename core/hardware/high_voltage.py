@@ -9,10 +9,9 @@ firmware ``H,1`` / ``H,0`` command, which sets or clears the NEG HV ON bit
 If either constant is None, the -HV button stays disabled and runs are NOT
 blocked. Otherwise a run needs -HV on first.
 
-Note: ``UARTSpectrometerController.connect()`` sends a standby sequence
-(C2 = lamp on, -HV off) and every run opens a fresh connection, so -HV is off
-again at the start of each run. Check on the bench whether the run's own reset
-(C3 = -HV + lamp) is enough, or whether screens should send H,1 after connect.
+Every run opens a fresh connection and ``UARTSpectrometerController.connect()``
+sends a standby sequence (C2 = lamp on, -HV off). So connect() sends -HV on
+again afterwards whenever ``high_voltage_state`` says it is on.
 """
 
 from __future__ import annotations

@@ -31,6 +31,7 @@ from import_data.constants import (
 )
 from import_data import constants
 from core.analysis.channel_identity import channel_result_key
+from core.hardware.high_voltage import high_voltage_configured, high_voltage_state
 from core.hardware.interfaces.spectrometer import SpectrometerController
 from core.hardware.interfaces.transport import CommandTransport
 from core.hardware.transports.uart_transport import UARTTransport
@@ -49,10 +50,17 @@ class UARTSpectrometerController(SpectrometerController):
 
         # Standby sequence from the existing application flow. These are
         # protocol commands, not transport concerns, so they live here.
-        return all(
+        if not all(
             self._send_command(command)
             for command in ("O,A,C2", "O,A,9E", "O,A,00", "O,B,16")
-        )
+        ):
+            return False
+
+        # Standby drops -HV (C2 = lamp only). Every run opens a fresh
+        # connection, so put -HV back when the app has it switched on.
+        if high_voltage_configured() and high_voltage_state.is_on:
+            return self.set_high_voltage(True)
+        return True
 
     def reset(self) -> bool:
         if not self._send_command("O,A,9E"):
