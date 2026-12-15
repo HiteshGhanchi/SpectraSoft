@@ -8,6 +8,7 @@
  *   O,<port>,<value>\n   — set output port  (port = A or B, value = hexadecimal)
  *   I\n                  — read 12-bit ADC value from INPUT_PINS
  *   T,<ms>\n             — non-blocking delay of <ms> milliseconds
+ *   H,<0|1>\n            — -HV (NEG HV ON) off / on; other control bits kept
  *
  * Response protocol (sent back to Python):
  *   K\n                  — ACK: command was accepted / GPIO was set
@@ -38,6 +39,14 @@ const uint8_t PULSE_PIN = 30;
 
 // ADC input pins — 12 bits read as individual digital lines
 const uint8_t INPUT_PINS[12] = {54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65};
+
+// Port A control group (BINARY CODE_rev2.pdf, "SET SIGNAL MEASUREMENT CONTROL").
+// A Port A byte of the form 0b11xxxxxx selects the control group; each low bit
+// is one function and they OR together (C3 = -HV + lamp, CB = -HV + lamp + argon).
+const uint8_t CTRL_GROUP    = 0xC0;   // control group prefix (D7 = D6 = 1)
+const uint8_t CTRL_GROUP_MASK = 0xC0;
+const uint8_t CTRL_NEG_HV_ON = 0x01;  // C1  NEG HV ON
+const uint8_t CTRL_FL_LAMP   = 0x02;  // C2  FL LAMP
 
 // Built-in LED — heartbeat toggle on every processed command
 const uint8_t DEBUG_LED = 13;
@@ -215,6 +224,38 @@ void processCommand(String cmd) {
     inDelay      = true;
     Serial.println("K");        // ACK first — Python starts its sleep now
     // loop() will return early on the next iterations until millis() >= delayEndTime
+  }
+
+  // --------------------------------------------------------------------------
+  // H,<0|1>  —  -HV (NEG HV ON, code C1) off / on, then ACK
+  //
+  // Only the NEG HV ON bit changes. If Port A already holds a control-group
+  // byte (0b11xxxxxx) its other bits (lamp, ADC strobe, argon valve) are kept;
+  // otherwise it starts from the lamp-on control byte, so ON = C3 and OFF = C2,
+  // the same bytes the host already uses for reset and standby.
+  // --------------------------------------------------------------------------
+  else if (type == 'H') {
+    int comma = cmd.indexOf(',');
+    String state = (comma == -1) ? String("") : cmd.substring(comma + 1);
+    state.trim();
+
+    if (state != "0" && state != "1") {
+      Serial.println("# ERROR: H command needs 0 (off) or 1 (on)");
+      return;
+    }
+
+    uint8_t control = ((lastPortAValue & CTRL_GROUP_MASK) == CTRL_GROUP)
+                          ? lastPortAValue
+                          : (uint8_t)(CTRL_GROUP | CTRL_FL_LAMP);
+
+    if (state == "1") {
+      control |= CTRL_NEG_HV_ON;
+    } else {
+      control &= (uint8_t)~CTRL_NEG_HV_ON;
+    }
+
+    writePortA(control);
+    Serial.println("K");
   }
 
   // --------------------------------------------------------------------------

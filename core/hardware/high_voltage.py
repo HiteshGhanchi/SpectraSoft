@@ -1,19 +1,18 @@
 """-HV (detector high voltage) on/off, shared by every screen.
 
 The manual turns -HV on with F8 before ATT adjustment, analysis, lamp test and
-manual scanning (Section 6 step 1, 8.x, 11.x). The ATmega command lines for it
-are not known yet: they come with the MCU code, and live in
-``import_data/constants.py`` (HIGH_VOLTAGE_ON_COMMAND / _OFF_COMMAND).
+manual scanning (Section 6 step 1, 8.x, 11.x). The command lines live in
+``import_data/constants.py`` (HIGH_VOLTAGE_ON_COMMAND / _OFF_COMMAND): the
+firmware ``H,1`` / ``H,0`` command, which sets or clears the NEG HV ON bit
+(code C1 in docs/hardware/BINARY CODE_rev2.pdf).
 
-Until those two constants are set:
-- the -HV button stays disabled, and
-- runs are NOT blocked, so testing without -HV control still works.
+If either constant is None, the -HV button stays disabled and runs are NOT
+blocked. Otherwise a run needs -HV on first.
 
-Once they are set, a run needs -HV on first.
-
-Note for when the command arrives: ``UARTSpectrometerController.connect()``
-sends a standby sequence on Port A/B. Check on the bench that this standby does
-not switch -HV off again, because every run opens a fresh connection.
+Note: ``UARTSpectrometerController.connect()`` sends a standby sequence
+(C2 = lamp on, -HV off) and every run opens a fresh connection, so -HV is off
+again at the start of each run. Check on the bench whether the run's own reset
+(C3 = -HV + lamp) is enough, or whether screens should send H,1 after connect.
 """
 
 from __future__ import annotations

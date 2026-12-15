@@ -55,11 +55,11 @@ ATT_ADJUSTMENT_MAX_READINGS = 60
 # ---------------------------------------------------------------------------
 # -HV (detector high voltage) on/off
 # ---------------------------------------------------------------------------
-# Full ATmega command lines, for example "O,B,xx". They are not known yet and
-# will come with the MCU code. While they are None the -HV button is disabled
-# and runs are not blocked (see core/hardware/high_voltage.py).
-HIGH_VOLTAGE_ON_COMMAND = None
-HIGH_VOLTAGE_OFF_COMMAND = None
+# ATmega command lines. The firmware's H command sets or clears only the
+# NEG HV ON bit (code C1 in docs/hardware/BINARY CODE_rev2.pdf) and keeps the
+# other Port A control bits (lamp, argon valve).
+HIGH_VOLTAGE_ON_COMMAND = "H,1"
+HIGH_VOLTAGE_OFF_COMMAND = "H,0"
 # Manual 8.4 note 2: internal standard AR-No. 1 at 0.02 or less = measurement error.
 INTERNAL_STANDARD_MIN_SIGNAL = 0.02
 
