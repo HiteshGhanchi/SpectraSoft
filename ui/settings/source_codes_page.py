@@ -13,7 +13,7 @@ import json
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QFrame, QTableWidget, QTableWidgetItem,
-    QHeaderView, QAbstractItemView, QMessageBox, QFileDialog
+    QHeaderView, QAbstractItemView, QMessageBox, QFileDialog, QSizePolicy
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
@@ -27,9 +27,8 @@ from core.persistence.database import get_session
 from core.persistence.models import SourceCode
 
 FACTORY_WARNING = (
-    "Do not change these codes. They are set at the factory for the "
-    "installed emission unit (manual 11.6). Each row's hex code is sent to "
-    "the source unit, so a name on the wrong row fires the wrong spark."
+    "Do not change these codes. They are factory-set for the installed "
+    "emission unit (manual 11.6); a name on the wrong row fires the wrong spark."
 )
 
 
@@ -100,7 +99,10 @@ class SourceCodesPage(QWidget):
             "font:bold 9pt Arial;"
             "}"
         )
-        ml.addWidget(self.warning_label)
+        self.warning_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
+        ml.addWidget(self.warning_label, 0, Qt.AlignmentFlag.AlignTop)
 
         # ── Excel-Style Table ───────────────────────────────────────────
         # Height is based on the configured source-code row count.
@@ -204,6 +206,8 @@ class SourceCodesPage(QWidget):
 
         btn_row.addStretch()
         ml.addLayout(btn_row)
+        # Spare height goes below the buttons, not between the warning and table.
+        ml.addStretch(1)
 
         ol.addWidget(inner)
 
