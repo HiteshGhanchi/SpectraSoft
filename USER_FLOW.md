@@ -492,9 +492,9 @@ Optional manually entered dial positions
 Session time
 ```
 
-### Relationship to Task 5/Profile Script
+### Relationship to the Profile Script
 
-The existing `task5_profile.py` performs the core live signal-monitoring behavior:
+The existing `tools/profile/profile_task.py` performs the core live signal-monitoring behavior:
 
 - selects one element;
 - sets ATT;

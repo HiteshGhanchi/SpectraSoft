@@ -1,5 +1,5 @@
 """
-Task 5 - Profile
+Profile
 =================
 Profiles a single selected element with continuous ADC readings over 70 seconds.
 

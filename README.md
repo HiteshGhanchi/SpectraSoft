@@ -205,10 +205,8 @@ The default remains the current UART/ATmega implementation.
 
 ### 3. Profiling utilities are separated from the desktop application
 
-The stand-alone Task 5 profiling implementation and its Tk GUI now live under
-`tools/profile/`. The root files `task5_profile.py` and
-`task5_profile_gui.py` remain small compatibility launchers, so existing local
-commands continue to work while the implementation has a clear home.
+The stand-alone profiling implementation and its Tk GUI live under
+`tools/profile/`.
 
 The profiling GUI now uses the configured `CommandTransport` factory when it
 needs to open hardware itself. The previous reference to the missing
@@ -235,7 +233,7 @@ Use a virtual environment for development:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements.txt
 ```
 
 ### Start the desktop application
@@ -271,7 +269,7 @@ starting the application.
 ### Run the optional profiling tool
 
 ```bash
-python task5_profile_gui.py
+python -m tools.profile.profile_gui
 ```
 
 The profiling tool is hardware-facing. Do not run it against an instrument

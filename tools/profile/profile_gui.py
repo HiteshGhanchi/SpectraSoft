@@ -1,7 +1,7 @@
 """
-Task 5 - Profile GUI
-====================
-Simple GUI for task5_profile that:
+Profile GUI
+===========
+Simple GUI for profile_task that:
   - Allows selection of a configured element channel
   - Allows input of ATT value (0-63)
   - Displays live ADC data as it comes in
@@ -32,7 +32,7 @@ from import_data.constants import (
 class ProfileGUI:
     def __init__(self, root, shared_state=None):
         self.root = root
-        self.root.title("Task 5 - Profile GUI")
+        self.root.title("Profile GUI")
         self.root.geometry("900x700")
         self.root.minsize(800, 600)
 
