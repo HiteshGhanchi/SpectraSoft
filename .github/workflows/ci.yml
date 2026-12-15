@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  build:
+    name: Build exe
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Generate logo
+        run: python tools/make_logo.py
+
+      - name: Build SpectraSoft.exe
+        run: python -m PyInstaller --noconfirm SpectraSoft.spec
+
+      - name: Check exe exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist/SpectraSoft.exe)) { throw "dist/SpectraSoft.exe was not built" }
+          Get-Item dist/SpectraSoft.exe | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpectraSoft-exe
+          path: dist/SpectraSoft.exe
+          if-no-files-found: error
