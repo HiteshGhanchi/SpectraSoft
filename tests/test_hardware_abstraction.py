@@ -89,7 +89,7 @@ class ADCTransport(FakeTransport):
 
 class HardwareAbstractionTests(unittest.TestCase):
     def setUp(self):
-        # Delays are PC-side sleeps (as in Major_code2); record instead of waiting.
+        # Delays are PC-side sleeps (as in the old standalone test app); record instead of waiting.
         self.sleeps = []
         patcher = mock.patch("time.sleep", side_effect=self.sleeps.append)
         patcher.start()

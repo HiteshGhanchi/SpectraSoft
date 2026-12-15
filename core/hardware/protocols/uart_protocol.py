@@ -200,7 +200,7 @@ class UARTSpectrometerController(SpectrometerController):
         self.transport.close()
 
     def _delay_ms(self, milliseconds: float) -> bool:
-        """Wait on the PC, exactly like the proven Major_code2 test app.
+        """Wait on the PC, exactly like the old standalone test app.
 
         The firmware ACKs ``T,<ms>`` immediately but then holds the *next*
         command until the delay expires, while the next ACK is only awaited

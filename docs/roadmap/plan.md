@@ -10,8 +10,8 @@ reached. Update the **Status** table and tick checkboxes as work is done.
   `git@github.com:HiteshGhanchi/SpectraSoft.git`. Work on `main`; commit and
   push directly to `main` (owner's instruction).
 - **Reference material:** `docs/instrument-manual/QC-E1-instruction-manual.md` (instrument manual — source of truth),
-  `docs/user-flow/user-flow.md`, `README.md`, `Major_code2/` (standalone hardware test app,
-  older reference), `atmega2560pro_virtual_ports.ino` (current firmware).
+  `docs/user-flow/user-flow.md`, `README.md`, `docs/hardware/reference/` (env-read script from the old standalone test app,
+  not yet in the app), `atmega2560pro_virtual_ports.ino` (current firmware).
 - **Python environment:** a venv exists at `/home/ghanchi/durve/.venv`
   (Python 3.13, made with `uv`). To recreate:
   ```bash
@@ -151,7 +151,7 @@ with sir.
 | 5 Lamp test | Lamp test program (manual 11.3: checks photomultiplier, -HV, ITG) | Journal entry only | No hardware program | 10 |
 | 6 Manual scanning | Continuous reading of one channel's signal at a selected ATT value (manual 11.2: set scanning dial to the spectral peak) | Nothing | New screen; needs a firmware/protocol command for repeated single-channel reads | 4 |
 | 7 Attenuator setting | ① Load method from list ② Run like manual scanning, plus the ability to change the ATT value | ATT Adjustment, but it fires a full burn sequence per reading | Rework onto the manual-scanning loop | 4 |
-| 8 Maintenance | ① Instrument status: read signals 46 / 47 / 48 every 2 s; show each as a bar 0–100 % (0–10 V) plus the digital value ② Vacuum: 0.2–0.5 V maximum **(?)** ③ Temperature ④ Mains voltage: 2 V = 230 V. Also -HV ON / OFF | Journal only. `Major_code2/task2_env_read.py` reads ITG 46 (vacuum), 47 (temperature), 48 (mains) | New live status screen using the env-read sequence; scaling and alarm limits to confirm | 10 |
+| 8 Maintenance | ① Instrument status: read signals 46 / 47 / 48 every 2 s; show each as a bar 0–100 % (0–10 V) plus the digital value ② Vacuum: 0.2–0.5 V maximum **(?)** ③ Temperature ④ Mains voltage: 2 V = 230 V. Also -HV ON / OFF | Journal only. `docs/hardware/reference/task2_env_read.py` reads ITG 46 (vacuum), 47 (temperature), 48 (mains) | New live status screen using the env-read sequence; scaling and alarm limits to confirm | 10 |
 
 Open questions for sir:
 1. Mode 1: what exactly is the "INT 1 internal check for source sequence
@@ -677,7 +677,7 @@ ATT values are filled later by the adjustment (Chapter 4).
 **Manual:** 5.1 steps 6–7 — 11.2 manual scanning (entrance slit), Ch 6
 attenuator sensitivity adjustment
 **Code:** `core/hardware/`, `atmega2560pro_virtual_ports.ino`,
-`core/adjustment/service.py`, `ui/adjustment/`, `Major_code2/` (reference)
+`core/adjustment/service.py`, `ui/adjustment/`, `docs/hardware/reference/` (reference)
 **Depends on:** Chapter 3
 
 ### Story
@@ -944,7 +944,7 @@ the revision history of each configuration page.
 11.8 temperature / voltage / vacuum (11.2 manual scanning is in Chapter 4)
 **Code:** `ui/maintenance/`, `core/maintenance/`,
 `core/persistence/backup_service.py`, `portable_package.py`,
-`Major_code2/task2_env_read.py` (environment sensors reference)
+`docs/hardware/reference/task2_env_read.py` (environment sensors reference)
 **Depends on:** Chapter 4
 
 ### Story
