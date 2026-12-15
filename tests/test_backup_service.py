@@ -117,7 +117,7 @@ class BackupServiceTests(unittest.TestCase):
             result = self.service.restore(source, confirmed=True, dispose_callback=lambda: None)
             self.assertEqual(self.database.stat().st_ino, inode)
             self.assertEqual(connection.execute("SELECT value FROM results").fetchone()[0], 1.25)
-            self.assertEqual(Path(result.pre_restore_backup).parent, self.root)
+            self.assertEqual(Path(result.pre_restore_backup).parent.resolve(), self.root.resolve())
         finally:
             connection.close()
 
