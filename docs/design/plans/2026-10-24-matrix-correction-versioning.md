@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python, PyQt6, SQLAlchemy 2.x, SQLite, unittest/pytest, native Qt widgets.
 
-**Spec:** `docs/superpowers/specs/2026-10-24-matrix-correction-versioning-design.md`
+**Spec:** `docs/design/specs/2026-10-24-matrix-correction-versioning-design.md`
 
 ## Global Constraints
 
@@ -131,8 +131,8 @@
 
 **Files:**
 - Modify: `README.md` if the matrix storage documentation needs updating
-- Modify: `docs/superpowers/specs/2026-10-24-matrix-correction-versioning-design.md` only for implementation clarifications discovered during coding
-- Modify: `docs/superpowers/plans/2026-10-24-matrix-correction-versioning.md` to check off completed steps
+- Modify: `docs/design/specs/2026-10-24-matrix-correction-versioning-design.md` only for implementation clarifications discovered during coding
+- Modify: `docs/design/plans/2026-10-24-matrix-correction-versioning.md` to check off completed steps
 
 - [x] **Step 1: Run all matrix tests** with `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_matrix_correction_repository.py tests/test_matrix_correction_service.py tests/test_matrix_calculation_ui_dataflow.py tests/test_matrix_page_ui.py tests/test_correction_engine.py` — 17 passed.
 - [x] **Step 2: Run the full project test suite** with `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` — 86 passed.

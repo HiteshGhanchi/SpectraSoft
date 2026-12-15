@@ -9,8 +9,8 @@ reached. Update the **Status** table and tick checkboxes as work is done.
 - **Repo:** `/home/ghanchi/durve/SpectraSoft`, remote `origin` =
   `git@github.com:HiteshGhanchi/SpectraSoft.git`. Work on `main`; commit and
   push directly to `main` (owner's instruction).
-- **Reference material:** `Manual.md` (instrument manual — source of truth),
-  `USER_FLOW.md`, `README.md`, `Major_code2/` (standalone hardware test app,
+- **Reference material:** `docs/instrument-manual/QC-E1-instruction-manual.md` (instrument manual — source of truth),
+  `docs/user-flow/user-flow.md`, `README.md`, `Major_code2/` (standalone hardware test app,
   older reference), `atmega2560pro_virtual_ports.ino` (current firmware).
 - **Python environment:** a venv exists at `/home/ghanchi/durve/.venv`
   (Python 3.13, made with `uv`). To recreate:
@@ -40,7 +40,7 @@ then the homepage and navbar, then each page in the order a user walks through
 them. Each chapter is finished — reviewed, tested, verified on the real
 instrument, committed — before the next one starts.
 
-`Manual.md` is the source of truth for what each screen must do. `USER_FLOW.md`
+`docs/instrument-manual/QC-E1-instruction-manual.md` is the source of truth for what each screen must do. `docs/user-flow/user-flow.md`
 describes how the software interprets it.
 
 ## Ground rules (apply to every chapter)

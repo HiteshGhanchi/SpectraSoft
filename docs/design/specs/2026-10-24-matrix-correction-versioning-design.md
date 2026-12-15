@@ -35,7 +35,7 @@ The result must be versioned and explicitly activated, just like working curves,
 - Preserve the existing PyQt6 and SQLAlchemy stack.
 - Use the project's `.venv` for verification.
 - Keep matrix correction after working-curve conversion and before master-curve correction.
-- Do not invent physical hardware mappings absent from `USER_FLOW.md` or verified instrument behavior.
+- Do not invent physical hardware mappings absent from `docs/user-flow/user-flow.md` or verified instrument behavior.
 - A matrix correction is optional; no configured rows means neutral correction.
 
 ## Approaches

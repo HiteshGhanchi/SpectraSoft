@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python, PyQt6, QSS, pytest, existing `.venv` environment.
 
-**Spec:** `docs/superpowers/specs/2026-10-25-application-theme-design.md`
+**Spec:** `docs/design/specs/2026-10-25-application-theme-design.md`
 
 ## Global Constraints
 

@@ -2,7 +2,7 @@
 
 ## 1. Purpose of This Document
 
-This document reconstructs the functional user flow of the spectroscopy application described in `Manual.md`.
+This document reconstructs the functional user flow of the spectroscopy application described in `docs/instrument-manual/QC-E1-instruction-manual.md`.
 
 The purpose is to explain:
 
@@ -18,7 +18,7 @@ This document intentionally focuses on functional behavior. It does not copy the
 
 ## 2. Interpretation Rules
 
-1. `Manual.md` is the functional source of truth.
+1. `docs/instrument-manual/QC-E1-instruction-manual.md` is the functional source of truth.
 2. Features are separated according to the manual's functional sections.
 3. Modern ideas such as historical versioning, archiving, reusable shared records, or additional database entities are not treated as manual requirements unless explicitly identified as implementation choices.
 4. If the manual does not clearly define a hardware mapping, formula, or automatic behavior, this document labels it as requiring verification.

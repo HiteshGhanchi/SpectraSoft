@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python, PyQt6, SQLAlchemy/SQLite, NumPy when available, native QPainter graph, `.venv` pytest.
 
-**Spec:** `docs/superpowers/specs/2026-10-24-working-curve-normalized-storage-design.md`
+**Spec:** `docs/design/specs/2026-10-24-working-curve-normalized-storage-design.md`
 
 ## Global Constraints
 

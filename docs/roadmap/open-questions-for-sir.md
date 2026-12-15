@@ -1,6 +1,6 @@
 # Questions for sir
 
-Open questions found while checking the software against the manual (Manual.md).
+Open questions found while checking the software against the manual (docs/instrument-manual/QC-E1-instruction-manual.md).
 Each one names the page, says what the manual says, what the software does now, and
 asks the question in plain words.
 

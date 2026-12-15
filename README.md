@@ -13,7 +13,7 @@ of searching the whole repository for a page or hardware command.
 ## Application navigation
 
 This is the product navigation currently represented by the application. It is
-based on the operating areas described in `Manual.md` and can be extended as
+based on the operating areas described in [`Manual`](docs/instrument-manual/QC-E1-instruction-manual.md) and can be extended as
 new screens are implemented.
 
 ```text
@@ -82,7 +82,7 @@ Application
 | Chapter 11 — maintenance and hardware support | `core/hardware/` and the maintenance pages as they are implemented |
 | ATT adjustment (manual section 6; integration time from the group's Page 1) | `core/adjustment/`, `ui/adjustment/` |
 
-`Manual.md` is the source reference for instrument terminology, sequence
+[`docs/instrument-manual`](docs/instrument-manual/QC-E1-instruction-manual.md) is the source reference for instrument terminology, sequence
 timing, correction formulas, environmental requirements, and operator safety.
 It is not a substitute for the provider's hardware and maintenance manuals.
 
@@ -128,7 +128,7 @@ Job 7 JSON is retained for compatibility and migrated idempotently at startup.
 ├── import_data/
 │   └── constants.py                # Shared domain and hardware constants
 ├── tests/                          # Fast, hardware-free regression tests
-├── Manual.md                       # QC-E1 domain and operator reference
+├── docs/                           # All documentation (see docs/README.md)
 ├── requirements.txt
 └── README.md
 ```

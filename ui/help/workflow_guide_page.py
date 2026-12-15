@@ -108,7 +108,7 @@ channel by ITG.</p>
   <li>Place the appropriate sample and verify the instrument connection.</li>
 </ul>
 
-<p class="source">This in-app reference is based on <b>USER_FLOW.md</b> and
+<p class="source">This in-app reference is based on <b>docs/user-flow/user-flow.md</b> and
 the current hardware abstraction code. It intentionally does not invent
 unverified instrument wiring or scientific formulas.</p>
 """

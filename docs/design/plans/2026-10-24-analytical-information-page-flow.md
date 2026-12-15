@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3, PyQt6, SQLAlchemy/SQLite, unittest/pytest.
 
-**Spec:** `docs/superpowers/specs/2026-10-24-analytical-information-page-flow-design.md`
+**Spec:** `docs/design/specs/2026-10-24-analytical-information-page-flow-design.md`
 
 ## Global Constraints
 
