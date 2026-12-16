@@ -236,7 +236,7 @@ In the first demonstration run, Hitesh assigns the initial channels as
 follows:
 
 ```text
-SEQ1: FE, SI (AR3), SI (AR5), MN1, NI1, CR1, MO
+SEQ1: FE, SI (AR3), MN1, NI1, CR1, MO
 SEQ2: C, SI (AR4)
 SEQ3: no elements; the sequence is disabled
 ```
@@ -618,12 +618,11 @@ SEQ3. The active table is:
 | 1 | 1 | FE | FE | 1 | 0 | Base/reference line |
 | 2 | 2 | C | C | 2 | 1 | Carbon measured by SEQ2, normalized to FE |
 | 3 | 3 | SI | SI | 1 | 1 | First SI channel-skip row, normal spark |
-| 4 | 3 | SI | SI | 2 | 1 | Same ITG measured again by high-power SEQ2 |
-| 5 | 3 | SI | SI | 1 | 1 | Same ITG measured again by normal SEQ1 |
-| 6 | 4 | MN1 | MN | 1 | 1 | Manganese normalized to FE |
-| 7 | 8 | NI1 | NI | 1 | 1 | Nickel normalized to FE |
-| 8 | 10 | CR1 | CR | 1 | 1 | Chromium normalized to FE |
-| 9 | 12 | MO | MO | 1 | 1 | Molybdenum normalized to FE |
+| 4 | 3 | SI | SI | 2 | 1 | Second SI channel-skip row: same ITG, same NAME, high-power SEQ2 |
+| 5 | 4 | MN1 | MN | 1 | 1 | Manganese normalized to FE |
+| 6 | 8 | NI1 | NI | 1 | 1 | Nickel normalized to FE |
+| 7 | 10 | CR1 | CR | 1 | 1 | Chromium normalized to FE |
+| 8 | 12 | MO | MO | 1 | 1 | Molybdenum normalized to FE |
 
 There are no P or S rows in this version of the example. That is intentional:
 the method has no active SEQ3 integration, so no element is assigned to a
@@ -640,18 +639,17 @@ AR 1 = FE
 AR 2 = C
 AR 3 = SI (SEQ1)
 AR 4 = SI (SEQ2)
-AR 5 = SI (SEQ1)
-AR 6 = MN
-AR 7 = NI
-AR 8 = CR
-AR 9 = MO
+AR 5 = MN
+AR 6 = NI
+AR 7 = CR
+AR 8 = MO
 ```
 
 The application uses AR as the stable software result identity. The internal
 result keys are:
 
 ```text
-AR:1, AR:2, AR:3, AR:4, AR:5, AR:6, AR:7, AR:8, AR:9
+AR:1, AR:2, AR:3, AR:4, AR:5, AR:6, AR:7, AR:8
 ```
 
 This prevents collisions between result rows even when display names or
@@ -676,8 +674,8 @@ ITG 3 - 1 = 2 decimal = 0x02
 ```
 
 The MCU receives `O,A,02`. It does not receive `SI` or `AR:4`. AR remains a
-software identity; ITG is the physical selector. AR 3 and AR 5 generate the
-same selector because they also use ITG 3.
+software identity; ITG is the physical selector. AR 3 and AR 4 generate the
+same selector because they both use ITG 3.
 
 ### ELE — resolved element identity
 
@@ -716,7 +714,7 @@ SEQ3 → disabled because integration is 0
 The resulting groups are:
 
 ```text
-SEQ1 rows: FE, SI (AR3), SI (AR5), MN, NI, CR, MO
+SEQ1 rows: FE, SI (AR3), MN, NI, CR, MO
 SEQ2 rows: C, SI (AR4)
 SEQ3 rows: none
 ```
@@ -729,7 +727,7 @@ Hitesh selects:
 
 ```text
 ISE Ref = 0 for FE
-ISE Ref = 1 for C, all three SI rows, MN, NI, CR, and MO
+ISE Ref = 1 for C, both SI rows, MN, NI, CR, and MO
 ```
 
 In the current implementation, the nonzero value is treated as an ITG number.
@@ -760,11 +758,10 @@ The connected stored JSON is:
   {"ar_no": 2, "itg": "2",  "ele": "C",   "name": "C",  "seq": "2", "ise_ref": 1},
   {"ar_no": 3, "itg": "3",  "ele": "SI",  "name": "SI", "seq": "1", "ise_ref": 1},
   {"ar_no": 4, "itg": "3",  "ele": "SI",  "name": "SI", "seq": "2", "ise_ref": 1},
-  {"ar_no": 5, "itg": "3",  "ele": "SI",  "name": "SI", "seq": "1", "ise_ref": 1},
-  {"ar_no": 6, "itg": "4",  "ele": "MN1", "name": "MN", "seq": "1", "ise_ref": 1},
-  {"ar_no": 7, "itg": "8",  "ele": "NI1", "name": "NI", "seq": "1", "ise_ref": 1},
-  {"ar_no": 8, "itg": "10", "ele": "CR1", "name": "CR", "seq": "1", "ise_ref": 1},
-  {"ar_no": 9, "itg": "12", "ele": "MO",  "name": "MO", "seq": "1", "ise_ref": 1}
+  {"ar_no": 5, "itg": "4",  "ele": "MN1", "name": "MN", "seq": "1", "ise_ref": 1},
+  {"ar_no": 6, "itg": "8",  "ele": "NI1", "name": "NI", "seq": "1", "ise_ref": 1},
+  {"ar_no": 7, "itg": "10", "ele": "CR1", "name": "CR", "seq": "1", "ise_ref": 1},
+  {"ar_no": 8, "itg": "12", "ele": "MO",  "name": "MO", "seq": "1", "ise_ref": 1}
 ]
 ```
 
@@ -790,19 +787,21 @@ application would not know which Page 1 recipe to run.
 
 ### Repeated ITG for channel skip
 
-Three Page 3 rows can use the same ITG. In this connected example:
+A channel skip is a pair of rows (manual 5.6 notes 1 and 2, and 5.8). When one
+analytical wavelength is used for both the low-content and the high-content
+range, the same ITG is entered twice, one row after the other, with exactly the
+same NAME. In this connected example:
 
 ```text
 AR 3 → ITG 3 → SEQ1
 AR 4 → ITG 3 → SEQ2
-AR 5 → ITG 3 → SEQ1
 ```
 
-All three analytical rows read the same physical ITG line, but AR 3, AR 4, and
-AR 5 keep the three analytical results distinct. One repeat uses a different
-source sequence and the final repeat uses the same sequence as the first row.
-The manual explicitly says to enter the same ITG continuously and distinguish
-the rows with AR-No. when one analytical wavelength is used for a channel skip.
+Both analytical rows read the same physical ITG line, but AR 3 and AR 4 keep the
+two analytical results distinct. The second row uses a different source
+sequence. Page 3 refuses a third row with the same ITG ("a channel skip uses
+exactly two rows"), rows that are not next to each other, and two rows whose
+NAME differs even by letter case.
 
 The ATT screen is different: ATT is a setting for the physical ITG line, so it
 may display one ATT row for a repeated ITG even though Page 3 retains every AR
@@ -828,7 +827,7 @@ Reset
     ↓
 Argon purge (once) + SEQ1 source 0x1 + preburn 200 ms
     ↓
-Read FE, SI (AR3), SI (AR5), MN1, NI1, CR1, MO
+Read FE, SI (AR3), MN1, NI1, CR1, MO
     ↓
 SEQ2 source 0x2 + preburn 150 ms (no second purge)
     ↓
@@ -891,9 +890,11 @@ ITG 45 → selector 44 → O,A,2C
 
 Therefore the MCU itself does not reject a repeated selector. Sending
 `O,A,02` twice simply selects the same physical Port-A bit pattern twice. The
-duplicate restriction was a Page 3 validation rule in the Python UI, not an
-MCU limitation, and it has now been removed. ITG values outside the physical
-Master Element range 1–45 are rejected by Page 3.
+limit on repeated ITGs is a Page 3 validation rule in the Python UI, not an
+MCU limitation: it follows the manual's channel skip, which is a pair of rows.
+Page 3 accepts the same ITG on exactly two consecutive rows with the same NAME,
+and rejects anything else. ITG values outside the physical Master Element range
+1–45 are rejected by Page 3.
 
 ## 2.9 Fake MCU return values for this story
 
@@ -905,11 +906,10 @@ For the teaching run, assume the MCU returns:
 | 2 | C | `D,1300` |
 | 3 | SI | `D,800` |
 | 4 | SI | `D,780` |
-| 5 | SI | `D,820` |
-| 6 | MN1 | `D,500` |
-| 7 | NI1 | `D,420` |
-| 8 | CR1 | `D,650` |
-| 9 | MO | `D,300` |
+| 5 | MN1 | `D,500` |
+| 6 | NI1 | `D,420` |
+| 7 | CR1 | `D,650` |
+| 8 | MO | `D,300` |
 
 The software keeps these under AR-based keys:
 
@@ -919,11 +919,10 @@ The software keeps these under AR-based keys:
     "AR:2": 1300,
     "AR:3": 800,
     "AR:4": 780,
-    "AR:5": 820,
-    "AR:6": 500,
-    "AR:7": 420,
-    "AR:8": 650,
-    "AR:9": 300
+    "AR:5": 500,
+    "AR:6": 420,
+    "AR:7": 650,
+    "AR:8": 300
 }
 ```
 
@@ -961,7 +960,6 @@ The fake results become:
 | C | `1300 / 2600 × 100` | `50.0000` |
 | SI (AR3, ITG3, SEQ1) | `800 / 2600 × 100` | `30.7692` |
 | SI (AR4, ITG3, SEQ2) | `780 / 2600 × 100` | `30.0000` |
-| SI (AR5, ITG3, SEQ1) | `820 / 2600 × 100` | `31.5385` |
 | MN | `500 / 2600 × 100` | `19.2308` |
 | NI | `420 / 2600 × 100` | `16.1538` |
 | CR | `650 / 2600 × 100` | `25.0000` |
@@ -1009,7 +1007,7 @@ The next page consumes this map to show ATT rows only for the selected ITGs.
 At the end of Page 3, Hitesh has connected the method to physical channels:
 
 ```text
-FE, C, SI (three AR rows sharing ITG 3), MN, NI, CR, MO
+FE, C, SI (two AR rows sharing ITG 3), MN, NI, CR, MO
 ```
 
 He has defined which sequence measures each element, which row is the
