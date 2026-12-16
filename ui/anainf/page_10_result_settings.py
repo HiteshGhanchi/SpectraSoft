@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.persistence.database import get_session
+from ui.theme import secondary_button_style
 from core.persistence.models import (
     AnalyticalGroup,
     ProductSpecification,
@@ -42,6 +43,8 @@ class ResultSettingsPage(QWidget):
         product_layout.addWidget(self.product_table)
         product_buttons = QHBoxLayout()
         add_product = QPushButton("Add Product Limit")
+        add_product.setStyleSheet(secondary_button_style())
+        add_product.setProperty("keepStyle", True)
         add_product.clicked.connect(self._add_product_row)
         product_buttons.addWidget(add_product)
         product_buttons.addStretch()
@@ -55,6 +58,8 @@ class ResultSettingsPage(QWidget):
         r_layout.addWidget(self.r_table)
         r_buttons = QHBoxLayout()
         add_r = QPushButton("Add R-Control Row")
+        add_r.setStyleSheet(secondary_button_style())
+        add_r.setProperty("keepStyle", True)
         add_r.clicked.connect(self._add_r_row)
         r_buttons.addWidget(add_r)
         r_buttons.addStretch()
@@ -80,7 +85,7 @@ class ResultSettingsPage(QWidget):
         save = QPushButton("Save")
         save.clicked.connect(self._save)
         buttons.addWidget(save)
-        previous = QPushButton("Previous")
+        previous = QPushButton("Pre.")
         previous.clicked.connect(self._on_previous)
         buttons.addWidget(previous)
         buttons.addStretch()

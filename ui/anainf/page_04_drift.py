@@ -324,7 +324,7 @@ class DriftCorrectionPage(QWidget):
         for text, slot in [
             ("OK", self._on_ok),
             ("Next", self._on_next),
-            ("Previous", self._on_pre),
+            ("Pre.", self._on_pre),
             ("Print", self._on_print),
         ]:
             btn = QPushButton(text)

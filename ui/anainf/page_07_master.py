@@ -93,10 +93,13 @@ def restyle_master_page(page) -> None:
     header = page.table.horizontalHeader()
     for col in range(len(page.HEADERS)):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
-    page._btn_bar.setStyleSheet("background:transparent;")
-    page._btn_bar.layout().setContentsMargins(18, 4, 18, 12)
-    page._btn_bar.layout().setSpacing(8)
+    # The bottom bar (OK / Next / Pre. / Print / Cancel) is left to the shared
+    # theme, so it looks exactly like pages 1-3. Only the buttons above it keep
+    # this page's own style.
+    nav_buttons = set(page._btn_bar.findChildren(QPushButton))
     for button in page.findChildren(QPushButton):
+        if button in nav_buttons:
+            continue
         button.setProperty("keepStyle", True)
         button.setFixedHeight(32)
         button.setMinimumWidth(96)
@@ -316,7 +319,7 @@ class MasterCurvePage(QWidget):
         for text, slot in [
             ("OK", self._on_ok),
             ("Next", self._on_next),
-            ("Previous", self._on_pre),
+            ("Pre.", self._on_pre),
             ("Print", self._on_print),
         ]:
             btn = QPushButton(text)
