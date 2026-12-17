@@ -6,10 +6,11 @@ This page is dedicated to Job 5 only.
 It shows raw intensity, normalized intensity, or relative intensity
 with multi-burn support.
 
-Columns:
-- Element
+Columns (the same on every job, see core/analysis/job_channels.py):
+- AR-No., ITG, ELE, NAME  (one row per Page 3 row; ITG and ELE fill in by themselves)
 - AVE
 - N=1, N=2, ...
+A channel with no reading is left blank, never shown as 0.
 
 Notes:
 - HV control is intentionally not implemented here because no confirmed
@@ -32,10 +33,13 @@ from core.analysis.analysis_worker import AnalysisWorker
 from ui.analysis.job_page_style import restyle_job_page
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
-from core.analysis.channel_identity import (
-    channel_display_name,
-    channel_result_key,
-    normalized_channel_rows,
+from core.analysis.job_channels import (
+    CHANNEL_COLUMNS,
+    average,
+    channel_cells,
+    format_intensity,
+    job_channel_rows,
+    load_master_names,
 )
 
 import csv
@@ -343,24 +347,10 @@ class Job5RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for index, entry in enumerate(
-                    normalized_channel_rows(group.page_03_channel)
-                ):
-                    ar_no = entry.get("ar_no", index + 1)
-                    itg = str(entry.get("itg", "")).strip()
-                    display_name = channel_display_name(entry, index)
-                    result_key = channel_result_key(entry, index)
-
-                    if not display_name:
-                        continue
-
-                    self.channel_rows.append({
-                        "ar_no": ar_no,
-                        "itg": itg,
-                        "label": f"AR {ar_no} | {display_name} | ITG {itg}",
-                        "result_key": result_key,
-                    })
-                    self.element_names.append(display_name)
+                self.channel_rows = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
+                self.element_names = [row["label"] for row in self.channel_rows]
 
         finally:
             session.close()
@@ -370,58 +360,41 @@ class Job5RunPage(QWidget):
     # =========================================================================
 
     def _update_table(self):
-        """Update the results table with all burns."""
-        if not self.channel_rows:
-            self.table.setRowCount(0)
-            self.table.setColumnCount(0)
-            self.status_label.setText(
-                "No elements configured. Complete Page 3 before running Job 5."
-            )
-            return
-
+        # Columns: AR-No., ITG, ELE, NAME, AVE, N=1, N=2, ...
+        lead = len(CHANNEL_COLUMNS)
         num_burns = len(self.results)
 
-        # Columns: Element, AVE, N=1, N=2, ...
-        num_cols = 2 + num_burns
-
         self.table.setRowCount(len(self.channel_rows))
-        self.table.setColumnCount(num_cols)
+        self.table.setColumnCount(lead + 1 + num_burns)
 
-        headers = ["Element", "AVE"]
-
-        for i in range(num_burns):
-            headers.append(f"N={i + 1}")
-
+        headers = list(CHANNEL_COLUMNS) + ["AVE"]
+        headers += [f"N={i + 1}" for i in range(num_burns)]
         self.table.setHorizontalHeaderLabels(headers)
 
-        self.table.setColumnWidth(0, 90)
-        self.table.setColumnWidth(1, 90)
-
-        for i in range(num_burns):
-            self.table.setColumnWidth(2 + i, 90)
+        for col in range(len(headers)):
+            self.table.setColumnWidth(col, 90)
 
         for row, channel in enumerate(self.channel_rows):
-            elem_item = QTableWidgetItem(channel["label"])
-            elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row, 0, elem_item)
+            for col, text in enumerate(channel_cells(channel)):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.table.setItem(row, col, item)
 
-            values = []
+            values = [burn.get(channel["result_key"]) for burn in self.results]
+            mean = average(values)
 
-            for burn in self.results:
-                val = burn.get(channel["result_key"], 0.0)
-                values.append(val)
-
-            if values:
-                avg = sum(values) / len(values)
-
-                avg_item = QTableWidgetItem(f"{avg:.3f}")
+            if mean is not None:
+                avg_item = QTableWidgetItem(format_intensity(mean))
                 avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 1, avg_item)
+                self.table.setItem(row, lead, avg_item)
 
-                for i, val in enumerate(values):
-                    val_item = QTableWidgetItem(f"{val:.3f}")
-                    val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                    self.table.setItem(row, 2 + i, val_item)
+            for i, val in enumerate(values):
+                text = format_intensity(val)
+                if not text:
+                    continue
+                val_item = QTableWidgetItem(text)
+                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
+                self.table.setItem(row, lead + 1 + i, val_item)
 
         self.table.resizeRowsToContents()
 
