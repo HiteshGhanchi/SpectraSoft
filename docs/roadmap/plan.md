@@ -130,6 +130,8 @@ Found by reading code:
 - Maintenance hardware operations (waste discharge, manual scanning, lamp test,
   TAN clear, temperature/voltage/vacuum) are journal-only, not wired to
   hardware. → Chapter 10.
+- AN and TAN on the job pages are not real counters (per page, not saved).
+  → Chapter 10.
 - Firmware: the committed `atmega2560pro_virtual_ports.ino` (Port B pins
   32–38, not inverted) must be confirmed as what is flashed. → Chapter 4.
 - Manual items with no screen yet: -HV on/off and manual scanning (Ch 6,
@@ -955,14 +957,27 @@ portable package, and run the instrument's maintenance operations.
 - Waste discharge, lamp test, TAN clear and the environment display are
   journal-only; no hardware commands yet.
 - Backups copy every table, so run history and revisions are included.
+- **AN and TAN counters are placeholders.** The job pages show `AN` and `TAN`,
+  but both only count burns on the page that is open, start at 0 each time, and
+  are not saved. Manual 9.1: TAN is the total number of emissions (cleared by
+  11.7 TAN Clear; the counter electrode is cleaned or replaced every 300
+  burns), and AN is the number of emissions since the last waste discharge.
+  To do (agreed 2026-12-16): keep both counts in the database, add one for every
+  burn on every job (and ATT Adjustment and Manual Scanning), reset AN from
+  Waste Discharge, reset TAN from TAN Clear, and show the stored values on the
+  job pages. Open question for sir: which operations count as an emission.
 
 ### Review checklist
 - [ ] Backup → restore keeps runs, burns and revisions; an older backup still restores.
 - [ ] Which maintenance operations get real hardware commands.
+- [ ] AN and TAN survive closing the page and the app, and Waste Discharge and
+      TAN Clear reset the right one.
 
 ### Tests to add
 - `test_backup_restore_keeps_run_history`
 - `test_environment_readings_are_recorded` (if 11.8 is wired)
+- `test_tan_counts_every_burn_and_survives_restart`
+- `test_waste_discharge_resets_an_not_tan` / `test_tan_clear_resets_tan`
 
 ### Hardware checks
 - [ ] Each wired maintenance operation on the bench.
