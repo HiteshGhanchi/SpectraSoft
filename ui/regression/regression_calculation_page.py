@@ -11,7 +11,15 @@ Inputs:
        AnalyticalGroup.page_05_chemical_standards
 
 Output:
-    AnalyticalGroup.page_05_wc["coefficients"]
+    A new inactive working-curve version per element (Page 5 activates it).
+
+Screen (manual 7.3):
+    - Elements are chosen by AR-No. / ITG / ELE / NAME (Page 3 order, Pre. / Next).
+    - Each standard has a FLAG mark: blank or ~ uses the point, -- and * leave it
+      out of the working curve, / keeps it in the curve (and leaves it out of the
+      matrix correction). The mark is saved and the curves are recalculated.
+    - Linear, quadratic and cubic curves are shown together with S.D.; the
+      selected row is the one filed. "F" marks the curve that was filed.
 
 Working curve formula:
     C = a*I^3 + b*I^2 + c*I + d
@@ -42,19 +50,25 @@ from PyQt6.QtWidgets import (
     QHeaderView, QFileDialog
 )
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
 
 from core.analysis.channel_identity import channel_keys
+from core.analysis.job_channels import job_channel_rows, load_master_names
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.persistence.models import WorkingCurveMeasurement
 from core.analysis.working_curve_service import (
     build_calibration_pairs,
+    FLAG_MARKS,
     fit_polynomial,
     predict_intensity,
+    used_in_curve,
 )
 from core.persistence.working_curve_repository import (
     create_curve_version,
     list_standards,
+    load_point_flags,
+    save_point_flag,
 )
 from ui.regression.working_curve_chart import WorkingCurveChart
 
@@ -66,6 +80,9 @@ class RegressionCalculationPage(QWidget):
     COL_SAMPLE = 0
     COL_INTENSITY = 1
     COL_CHEMICAL = 2
+    COL_FLAG = 3
+
+    DEGREE_NAMES = {1: "Linear", 2: "Quadratic", 3: "Cubic"}
 
     def __init__(self, main_window, group_id: int, group_name: str):
         super().__init__()
@@ -75,7 +92,12 @@ class RegressionCalculationPage(QWidget):
         self.group_name = group_name
 
         self.element_names = []
+        self.element_labels = {}   # {element key: "AR-No. n | ITG n | ELE x | NAME y"}
+        self.point_flags = {}      # {element key: {SAMPLE: FLAG mark}}
+        self.filed_degree = {}     # {element key: degree filed in this session}
         self.calculated_coeffs = {}
+        self._fits = {}
+        self._loading = False
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -138,10 +160,13 @@ class RegressionCalculationPage(QWidget):
         # ── Info ─────────────────────────────────────────────────────────
         info = QLabel(
             "Regression pairs Job 7 drift-corrected intensities with certified "
-            "chemical values, then calculates Page 5 coefficients a, b, c, and d."
+            "chemical values and fits linear, quadratic and cubic working curves. "
+            "FLAG: blank or ~ = use the point, -- = not in the curve (matrix only), "
+            "/ = curve only, * = not used. Select a curve and file it; it stays "
+            "inactive until it is activated on Page 5."
         )
         info.setWordWrap(True)
-        info.setFixedHeight(38)
+        info.setFixedHeight(52)
         info.setStyleSheet(
             "QLabel{"
             "background:#f0ece4;"
@@ -161,13 +186,23 @@ class RegressionCalculationPage(QWidget):
         lbl_elem.setStyleSheet("font:9pt Arial;color:black;")
         controls.addWidget(lbl_elem)
 
+        btn_prev = QPushButton("Pre.")
+        btn_prev.setStyleSheet(self._button_style())
+        btn_prev.clicked.connect(lambda: self._step_element(-1))
+        controls.addWidget(btn_prev)
+
         self.element_combo = QComboBox()
-        self.element_combo.setFixedWidth(180)
+        self.element_combo.setMinimumWidth(380)
         self.element_combo.setStyleSheet(self._combo_style())
         self.element_combo.currentIndexChanged.connect(
             self._refresh_current_element_table
         )
         controls.addWidget(self.element_combo)
+
+        btn_next = QPushButton("Next")
+        btn_next.setStyleSheet(self._button_style())
+        btn_next.clicked.connect(lambda: self._step_element(1))
+        controls.addWidget(btn_next)
 
         lbl_degree = QLabel("Degree:")
         lbl_degree.setStyleSheet("font:9pt Arial;color:black;")
@@ -178,9 +213,7 @@ class RegressionCalculationPage(QWidget):
         self.degree_combo.addItems(["1", "2", "3"])
         self.degree_combo.setCurrentText("1")
         self.degree_combo.setStyleSheet(self._combo_style())
-        self.degree_combo.currentIndexChanged.connect(
-            self._refresh_current_element_table
-        )
+        self.degree_combo.currentIndexChanged.connect(self._on_degree_changed)
         controls.addWidget(self.degree_combo)
 
         controls.addStretch()
@@ -193,11 +226,12 @@ class RegressionCalculationPage(QWidget):
 
         # ── Pair Table ───────────────────────────────────────────────────
         self.table = QTableWidget()
-        self.table.setColumnCount(3)
+        self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels([
             "Sample",
             "IDC from Job 7",
-            "Certified Value"
+            "Certified Value",
+            "FLAG"
         ])
 
         self.table.setStyleSheet(
@@ -235,16 +269,43 @@ class RegressionCalculationPage(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionsClickable(False)
         header.setHighlightSections(False)
-        header.setStretchLastSection(True)
+        header.setStretchLastSection(False)
 
-        self.table.setColumnWidth(self.COL_SAMPLE, 160)
-        self.table.setColumnWidth(self.COL_INTENSITY, 140)
-        self.table.setColumnWidth(self.COL_CHEMICAL, 140)
+        self.table.setColumnWidth(self.COL_SAMPLE, 200)
+        self.table.setColumnWidth(self.COL_INTENSITY, 200)
+        self.table.setColumnWidth(self.COL_CHEMICAL, 200)
+        self.table.setColumnWidth(self.COL_FLAG, 130)
 
-        for col in range(3):
+        for col in range(4):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
 
+        self.table.setMinimumHeight(120)
         outer_layout.addWidget(self.table, stretch=1)
+
+        # ── Curve table: linear, quadratic and cubic together (manual 7.3) ──
+        self.curve_table = QTableWidget()
+        self.curve_table.setColumnCount(7)
+        self.curve_table.setHorizontalHeaderLabels(
+            ["Curve", "a", "b", "c", "d", "S.D.", "Points"]
+        )
+        self.curve_table.setRowCount(3)
+        self.curve_table.verticalHeader().setVisible(False)
+        self.curve_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.curve_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.curve_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.curve_table.horizontalHeader().setStretchLastSection(True)
+        self.curve_table.horizontalHeader().setSectionsClickable(False)
+        self.curve_table.setColumnWidth(0, 120)
+        for col in range(1, 6):
+            self.curve_table.setColumnWidth(col, 130)
+        self.curve_table.setFixedHeight(160)
+        self.curve_table.setStyleSheet(self.table.styleSheet())
+        self.curve_table.itemSelectionChanged.connect(self._on_curve_row_selected)
+        outer_layout.addWidget(self.curve_table)
 
         self.chart = WorkingCurveChart()
         outer_layout.addWidget(self.chart)
@@ -272,7 +333,7 @@ class RegressionCalculationPage(QWidget):
         btn_calc.clicked.connect(self._on_calculate_current)
         action_row.addWidget(btn_calc)
 
-        btn_file = QPushButton("File to Page 5")
+        btn_file = QPushButton("File Selected Curve")
         btn_file.setStyleSheet(self._button_style())
         btn_file.clicked.connect(self._on_file_current)
         action_row.addWidget(btn_file)
@@ -282,7 +343,7 @@ class RegressionCalculationPage(QWidget):
         btn_calc_all.clicked.connect(self._on_calculate_all)
         action_row.addWidget(btn_calc_all)
 
-        btn_file_all = QPushButton("File All to Page 5")
+        btn_file_all = QPushButton("File All Elements")
         btn_file_all.setStyleSheet(self._button_style())
         btn_file_all.clicked.connect(self._on_file_all)
         action_row.addWidget(btn_file_all)
@@ -365,12 +426,14 @@ class RegressionCalculationPage(QWidget):
 
     def _load_elements(self):
         """
-        Load active element/display names from Page 3.
+        Load the elements from Page 3, one per channel (AR number).
 
-        One entry per channel (AR number). A NAME shared by two channels (channel
-        skip) is shown as NAME#AR so each row keeps its own contents and curve.
+        A NAME shared by two channels (channel skip) is keyed NAME#AR so each row
+        keeps its own contents and curve. The label shown is AR-No. / ITG / ELE /
+        NAME, like every other table.
         """
         self.element_names = []
+        self.element_labels = {}
 
         session = get_session()
 
@@ -378,18 +441,35 @@ class RegressionCalculationPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                self.element_names = [
-                    channel["key"] for channel in channel_keys(group.page_03_channel)
-                ]
+                keys = {
+                    int(c["ar_no"]): c["key"]
+                    for c in channel_keys(group.page_03_channel)
+                }
+                rows = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
+                for row in rows:
+                    key = keys.get(row["ar_no"])
+                    if key is None:
+                        continue
+                    self.element_names.append(key)
+                    self.element_labels[key] = (
+                        f"AR-No. {row['ar_no']}  |  ITG {row['itg']}  |  "
+                        f"ELE {row['ele']}  |  NAME {row['name']}"
+                    )
+            self.point_flags = load_point_flags(session, self.group_id)
 
         finally:
             session.close()
+
+    def _element_text(self, elem: str) -> str:
+        return self.element_labels.get(elem, elem)
 
     def _populate_element_combo(self):
         self.element_combo.clear()
 
         for elem in self.element_names:
-            self.element_combo.addItem(elem, elem)
+            self.element_combo.addItem(self._element_text(elem), elem)
 
     def _load_measurements_and_standards(self):
         """
@@ -467,52 +547,216 @@ class RegressionCalculationPage(QWidget):
         except ValueError:
             return 1
 
+    def _step_element(self, step: int):
+        """Manual F2 (Next) / F3 (Pre.): the next or previous element."""
+        count = self.element_combo.count()
+        if count:
+            self.element_combo.setCurrentIndex(
+                (self.element_combo.currentIndex() + step) % count
+            )
+
     def _refresh_current_element_table(self):
         elem = self._current_element()
 
+        self.table.setRowCount(0)
+
         if not elem:
-            self.table.setRowCount(0)
             self.points_label.setText("Points: 0")
-            self.coeff_label.setText("a = —     b = —     c = —     d = —")
+            self._fits = {}
+            self._show_curve_table()
             return
 
         pairs = self._build_pairs_for_element(elem)
-        self.table.setRowCount(len(pairs))
 
-        for row_idx, pair in enumerate(pairs):
-            sample_item = QTableWidgetItem(pair["sample"])
-            sample_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row_idx, self.COL_SAMPLE, sample_item)
-
-            intensity_item = QTableWidgetItem(f"{pair['intensity']:.5f}")
-            intensity_item.setTextAlignment(
-                Qt.AlignmentFlag.AlignRight |
-                Qt.AlignmentFlag.AlignVCenter
-            )
-            self.table.setItem(row_idx, self.COL_INTENSITY, intensity_item)
-
-            chemical_item = QTableWidgetItem(f"{pair['chemical']:.5f}")
-            chemical_item.setTextAlignment(
-                Qt.AlignmentFlag.AlignRight |
-                Qt.AlignmentFlag.AlignVCenter
-            )
-            self.table.setItem(row_idx, self.COL_CHEMICAL, chemical_item)
-
+        self._loading = True
+        try:
+            self.table.setRowCount(len(pairs))
+            for row_idx, pair in enumerate(pairs):
+                self._fill_pair_row(elem, row_idx, pair)
+        finally:
+            self._loading = False
         self.table.resizeRowsToContents()
 
-        degree = self._current_degree()
-        needed = degree + 1
+        self._recalculate_current()
 
-        self.points_label.setText(
-            f"Points: {len(pairs)} / required {needed}"
+    def _fill_pair_row(self, elem: str, row_idx: int, pair: dict):
+        in_curve = used_in_curve(pair.get("flag", ""))
+        grey = QColor("#8a8a8a")
+
+        sample_item = QTableWidgetItem(pair["sample"])
+        sample_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.table.setItem(row_idx, self.COL_SAMPLE, sample_item)
+
+        intensity_item = QTableWidgetItem(f"{pair['intensity']:.5f}")
+        intensity_item.setTextAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
+        self.table.setItem(row_idx, self.COL_INTENSITY, intensity_item)
 
-        if elem in self.calculated_coeffs:
-            self._show_coefficients(self.calculated_coeffs[elem])
+        chemical_item = QTableWidgetItem(f"{pair['chemical']:.5f}")
+        chemical_item.setTextAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.table.setItem(row_idx, self.COL_CHEMICAL, chemical_item)
+
+        if not in_curve:
+            for col in (self.COL_SAMPLE, self.COL_INTENSITY, self.COL_CHEMICAL):
+                self.table.item(row_idx, col).setForeground(grey)
+
+        combo = QComboBox()
+        for mark in FLAG_MARKS:
+            combo.addItem(mark or "(blank)", mark)
+        combo.setCurrentIndex(FLAG_MARKS.index(pair.get("flag", "")))
+        combo.setStyleSheet(self._combo_style())
+        combo.setToolTip(
+            "blank or ~ : used in the curve and the matrix\n"
+            "--  : matrix only (not in the curve)\n"
+            "/   : curve only (not in the matrix)\n"
+            "*   : not used"
+        )
+        sample = pair["sample"]
+        combo.currentIndexChanged.connect(
+            lambda _i, c=combo, e=elem, smp=sample: self._on_flag_changed(
+                e, smp, c.currentData() or ""
+            )
+        )
+        self.table.setCellWidget(row_idx, self.COL_FLAG, combo)
+
+    def _on_flag_changed(self, elem: str, sample: str, mark: str):
+        """A FLAG mark was entered: keep it and recalculate (manual 7.3 (5))."""
+        if self._loading:
+            return
+
+        session = get_session()
+        try:
+            save_point_flag(session, self.group_id, elem, sample, mark)
+        finally:
+            session.close()
+
+        element_flags = self.point_flags.setdefault(elem.upper(), {})
+        if mark:
+            element_flags[sample.upper()] = mark
         else:
+            element_flags.pop(sample.upper(), None)
+
+        # coefficients calculated or filed before this change are out of date
+        self.calculated_coeffs.pop(elem, None)
+        self.filed_degree.pop(elem, None)
+        self._refresh_current_element_table()
+
+    def _recalculate_current(self):
+        """Fit the linear, quadratic and cubic curves of the shown element."""
+        elem = self._current_element()
+        pairs = self._build_pairs_for_element(elem)
+        curve_pairs = [p for p in pairs if used_in_curve(p.get("flag", ""))]
+
+        self._fits = {}
+        for degree in (1, 2, 3):
+            if len(curve_pairs) >= degree + 1:
+                try:
+                    self._fits[degree] = fit_polynomial(curve_pairs, degree)
+                except ValueError:
+                    pass
+
+        needed = self._current_degree() + 1
+        self.points_label.setText(
+            f"Points used: {len(curve_pairs)} of {len(pairs)} / required {needed}"
+        )
+        self._show_curve_table()
+
+    def _show_curve_table(self):
+        elem = self._current_element()
+        selected = self._current_degree()
+        filed = self.filed_degree.get(elem)
+
+        self.curve_table.blockSignals(True)
+        try:
+            for row, degree in enumerate((1, 2, 3)):
+                name = self.DEGREE_NAMES[degree] + ("  F" if filed == degree else "")
+                fit = self._fits.get(degree)
+                if fit:
+                    c = fit["coefficients"]
+                    cells = [
+                        name,
+                        self._coefficient_text(c["a"]), self._coefficient_text(c["b"]),
+                        self._coefficient_text(c["c"]), self._coefficient_text(c["d"]),
+                        f"{fit['sd']:.5f}", str(fit["points"]),
+                    ]
+                else:
+                    cells = [name, "", "", "", "", "", f"needs {degree + 1}"]
+                for col, text in enumerate(cells):
+                    item = QTableWidgetItem(text)
+                    item.setTextAlignment(
+                        Qt.AlignmentFlag.AlignCenter if col == 0
+                        else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                    self.curve_table.setItem(row, col, item)
+            self.curve_table.selectRow(selected - 1)
+        finally:
+            self.curve_table.blockSignals(False)
+
+        self._show_selected_curve()
+
+    @staticmethod
+    def _coefficient_text(value: float) -> str:
+        """10 decimals; a value that rounds to zero never shows as -0.0000000000."""
+        text = f"{float(value):.10f}"
+        return text[1:] if text.startswith("-") and float(text) == 0.0 else text
+
+    def _show_selected_curve(self):
+        degree = self._current_degree()
+        fit = self._fits.get(degree)
+        elem = self._current_element()
+
+        if not fit:
             self.coeff_label.setText("a = —     b = —     c = —     d = —")
+            self.chart.set_points([], {})
+            return
+
+        coeff = {
+            **fit["coefficients"],
+            "degree": degree,
+            "points": fit["points"],
+            "sd": fit["sd"],
+        }
+        self._show_coefficients(coeff)
+
+        pairs = [
+            p for p in self._build_pairs_for_element(elem)
+            if used_in_curve(p.get("flag", ""))
+        ]
+        chart_points = []
+        for pair, predicted in zip(pairs, fit["predictions"]):
+            chart_points.append(
+                {**pair, "predicted": predicted, "residual": pair["chemical"] - predicted}
+            )
+        self.chart.set_points(chart_points, fit["coefficients"])
+
+    def _on_degree_changed(self, _index=None):
+        """The degree box changed: select that curve row and show it."""
+        if self._loading:
+            return
+        self._recalculate_current()
+
+    def _on_curve_row_selected(self):
+        """A curve row was clicked: that curve becomes the selected degree."""
+        rows = self.curve_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        degree = rows[0].row() + 1
+        if degree != self._current_degree():
+            self.degree_combo.setCurrentText(str(degree))   # shows the curve
 
     def _build_pairs_for_element(self, elem: str) -> list:
+        """All standards of one element with their FLAG mark (blank when none)."""
+        flags = self.point_flags.get(str(elem).strip().upper(), {})
+        pairs = self._raw_pairs_for_element(elem)
+        return [
+            {**pair, "flag": flags.get(str(pair["sample"]).strip().upper(), "")}
+            for pair in pairs
+        ]
+
+    def _raw_pairs_for_element(self, elem: str) -> list:
         """
         Pair:
             IDC intensity from Job 7
@@ -591,22 +835,23 @@ class RegressionCalculationPage(QWidget):
     # =========================================================================
 
     def _fit_element(self, elem: str, degree: int):
-        pairs = self._build_pairs_for_element(elem)
+        """Fit one element with the points its FLAG marks allow in the curve."""
+        all_pairs = self._build_pairs_for_element(elem)
+        pairs = [p for p in all_pairs if used_in_curve(p.get("flag", ""))]
 
         if len(pairs) < degree + 1:
             raise ValueError(
-                f"Element {elem}: degree {degree} requires at least "
-                f"{degree + 1} valid point(s). Found {len(pairs)}."
+                f"{self._element_text(elem)}: degree {degree} requires at least "
+                f"{degree + 1} usable point(s). Found {len(pairs)} "
+                f"(of {len(all_pairs)} standards, the rest are flagged)."
             )
-
-        x = [p["intensity"] for p in pairs]
-        y = [p["chemical"] for p in pairs]
 
         fit = fit_polynomial(pairs, degree)
         return {
             **fit["coefficients"],
             "r2": fit["r2"],
             "rmse": fit["rmse"],
+            "sd": fit["sd"],
         }, pairs
 
     def _polyfit(self, x_values: list, y_values: list, degree: int) -> dict:
@@ -773,19 +1018,7 @@ class RegressionCalculationPage(QWidget):
             "points": len(pairs),
         }
 
-        chart_points = []
-        for pair in pairs:
-            predicted = predict_intensity(coeff, pair["intensity"])
-            chart_points.append(
-                {
-                    **pair,
-                    "predicted": predicted,
-                    "residual": pair["chemical"] - predicted,
-                }
-            )
-        self.chart.set_points(chart_points, coeff)
-
-        self._show_coefficients(self.calculated_coeffs[elem])
+        self._recalculate_current()
 
     def _on_file_current(self):
         elem = self._current_element()
@@ -798,19 +1031,25 @@ class RegressionCalculationPage(QWidget):
             )
             return
 
+        # always from the curve selected now, with the current FLAG marks
+        self.calculated_coeffs.pop(elem, None)
+        self._on_calculate_current()
+
         if elem not in self.calculated_coeffs:
-            self._on_calculate_current()
+            return
 
-            if elem not in self.calculated_coeffs:
-                return
-
+        degree = self.calculated_coeffs[elem]["degree"]
         self._file_coefficients_to_page5({
             elem: self.calculated_coeffs[elem]
         })
+        self.filed_degree[elem] = degree
+        self._show_curve_table()
 
         self._show_msg(
             "Filed",
-            f"Regression coefficients for {elem} filed into Page 5."
+            f"{self.DEGREE_NAMES[degree]} curve for {self._element_text(elem)} "
+            "filed as a new inactive version.\n\n"
+            "It is not used by analyses until you activate it on Page 5."
         )
 
     def _on_calculate_all(self):
@@ -834,9 +1073,9 @@ class RegressionCalculationPage(QWidget):
 
             except Exception as e:
                 skipped += 1
-                messages.append(f"{elem}: {e}")
+                messages.append(str(e))
 
-        self._refresh_current_element_table()
+        self._recalculate_current()
 
         summary = (
             f"Calculated: {calculated}\n"
@@ -864,19 +1103,26 @@ class RegressionCalculationPage(QWidget):
             return
 
         self._file_coefficients_to_page5(self.calculated_coeffs)
+        for elem, coeff in self.calculated_coeffs.items():
+            self.filed_degree[elem] = int(coeff.get("degree", 1))
+        self._show_curve_table()
 
         self._show_msg(
             "Filed",
-            f"Filed coefficients for {len(self.calculated_coeffs)} element(s) into Page 5."
+            f"Filed {len(self.calculated_coeffs)} curve(s) as new inactive versions "
+            f"({self.DEGREE_NAMES[self._current_degree()]}).\n\n"
+            "They are not used by analyses until each is activated on Page 5."
         )
 
     def _show_coefficients(self, coeff: dict):
         self.coeff_label.setText(
-            f"a = {coeff.get('a', 0.0):.10f}     "
-            f"b = {coeff.get('b', 0.0):.10f}     "
-            f"c = {coeff.get('c', 0.0):.10f}     "
-            f"d = {coeff.get('d', 0.0):.10f}     "
-            f"(degree {coeff.get('degree', '-')}, points {coeff.get('points', '-')})"
+            f"a = {self._coefficient_text(coeff.get('a', 0.0))}     "
+            f"b = {self._coefficient_text(coeff.get('b', 0.0))}     "
+            f"c = {self._coefficient_text(coeff.get('c', 0.0))}     "
+            f"d = {self._coefficient_text(coeff.get('d', 0.0))}     "
+            f"S.D. = {coeff.get('sd', 0.0):.5f}     "
+            f"({self.DEGREE_NAMES.get(coeff.get('degree'), '-')}, "
+            f"points {coeff.get('points', '-')})"
         )
 
     def _file_coefficients_to_page5(self, coefficient_map: dict):
@@ -1050,22 +1296,26 @@ class RegressionCalculationPage(QWidget):
 
             with open(path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
-                writer.writerow(["Sample", "IDC", "Certified"])
+                writer.writerow(["Element", self._element_text(elem)])
+                writer.writerow(["Sample", "IDC", "Certified", "FLAG"])
 
                 for pair in pairs:
                     writer.writerow([
                         pair["sample"],
                         f"{pair['intensity']:.5f}",
                         f"{pair['chemical']:.5f}",
+                        pair.get("flag", ""),
                     ])
 
-                if elem in self.calculated_coeffs:
-                    coeff = self.calculated_coeffs[elem]
-                    writer.writerow([])
-                    writer.writerow(["a", coeff.get("a", 0.0)])
-                    writer.writerow(["b", coeff.get("b", 0.0)])
-                    writer.writerow(["c", coeff.get("c", 0.0)])
-                    writer.writerow(["d", coeff.get("d", 0.0)])
+                writer.writerow([])
+                writer.writerow(["Curve", "a", "b", "c", "d", "S.D.", "Points"])
+                for degree, fit in sorted(self._fits.items()):
+                    c = fit["coefficients"]
+                    writer.writerow([
+                        self.DEGREE_NAMES[degree],
+                        c["a"], c["b"], c["c"], c["d"],
+                        f"{fit['sd']:.5f}", fit["points"],
+                    ])
 
             self._show_msg("Exported", f"Regression data exported to:\n{path}")
 

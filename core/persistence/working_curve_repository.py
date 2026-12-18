@@ -348,3 +348,51 @@ def migrate_working_curve_json(session) -> dict:
             counts["curves"] += 1
 
     return counts
+
+
+def load_point_flags(session, group_id: int) -> dict:
+    """{element key: {SAMPLE: FLAG mark}} for the standards of this group."""
+    from core.analysis.working_curve_service import normalize_flag
+
+    group = session.get(AnalyticalGroup, group_id)
+    data = group.page_05_wc_measurements if group else None
+    stored = data.get("flags", {}) if isinstance(data, dict) else {}
+    flags = {}
+    for element, samples in (stored if isinstance(stored, dict) else {}).items():
+        if not isinstance(samples, dict):
+            continue
+        for sample, mark in samples.items():
+            mark = normalize_flag(mark)
+            if mark:
+                flags.setdefault(_key(element), {})[_key(sample)] = mark
+    return flags
+
+
+def save_point_flag(session, group_id: int, element: str, sample: str, mark: str) -> None:
+    """Keep one standard's FLAG mark for one element; a blank mark removes it."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from core.analysis.working_curve_service import normalize_flag
+
+    group = session.get(AnalyticalGroup, group_id)
+    if group is None:
+        raise ValueError(f"Analytical group {group_id} does not exist")
+    data = group.page_05_wc_measurements
+    data = dict(data) if isinstance(data, dict) else {}
+    flags = data.get("flags")
+    flags = {k: dict(v) for k, v in flags.items()} if isinstance(flags, dict) else {}
+
+    element_key, sample_key = _key(element), _key(sample)
+    mark = normalize_flag(mark)
+    samples = flags.setdefault(element_key, {})
+    if mark:
+        samples[sample_key] = mark
+    else:
+        samples.pop(sample_key, None)
+    if not samples:
+        flags.pop(element_key, None)
+
+    data["flags"] = flags
+    group.page_05_wc_measurements = data
+    flag_modified(group, "page_05_wc_measurements")
+    session.commit()

@@ -3,6 +3,29 @@
 from __future__ import annotations
 
 
+# Manual 7.3 (5): the FLAG mark of a standard decides where its point is used.
+#   blank / ~ : working curve and matrix correction
+#   --        : matrix correction only
+#   /         : working curve only
+#   *         : neither
+FLAG_MARKS = ("", "~", "--", "/", "*")
+
+
+def normalize_flag(mark) -> str:
+    text = str(mark or "").strip()
+    return text if text in FLAG_MARKS else ""
+
+
+def used_in_curve(mark) -> bool:
+    """True when a point with this FLAG mark takes part in the working curve."""
+    return normalize_flag(mark) in ("", "~", "/")
+
+
+def used_in_matrix(mark) -> bool:
+    """True when a point with this FLAG mark takes part in the matrix correction."""
+    return normalize_flag(mark) in ("", "~", "--")
+
+
 def _lookup(data: dict, key: str):
     target = str(key).strip().upper()
     for candidate, value in (data or {}).items():
@@ -123,12 +146,15 @@ def fit_polynomial(points: list[dict], degree: int) -> dict:
     residual_sum = sum(value**2 for value in residuals)
     r2 = 1.0 if total == 0 and residual_sum == 0 else (1.0 - residual_sum / total if total else 0.0)
     rmse = (residual_sum / len(residuals)) ** 0.5
+    # Manual 7.3 (4): S.D. = sqrt(sum(R^2) / (n - 1)), R = chemical - fitted.
+    sd = (residual_sum / (len(residuals) - 1)) ** 0.5 if len(residuals) > 1 else 0.0
     return {
         "coefficients": coefficients,
         "predictions": predictions,
         "residuals": residuals,
         "r2": float(r2),
         "rmse": float(rmse),
+        "sd": float(sd),
         "degree": degree,
         "points": len(points),
     }
