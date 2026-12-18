@@ -3,6 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -87,10 +88,10 @@ class MatrixCalculationUIDataflowTests(unittest.TestCase):
         from ui.regression.matrix_calculation_page import MatrixCalculationPage
 
         page = MatrixCalculationPage(object(), self.group_id, "STEEL")
-        pairs = page._build_pairs("Fe", "C")
+        samples = page._build_samples("Fe", [{"element": "C", "type": "L"}])["samples"]
 
-        self.assertEqual([pair["c0"] for pair in pairs], [8.0, 18.0])
-        self.assertEqual(pairs[0]["working_curve_id"] > 0, True)
+        self.assertEqual([sample["c0"] for sample in samples], [8.0, 18.0])
+        self.assertEqual(samples[0]["working_curve_id"] > 0, True)
 
     def test_filing_creates_inactive_candidate_without_replacing_active(self):
         from ui.regression.matrix_calculation_page import MatrixCalculationPage
@@ -98,9 +99,8 @@ class MatrixCalculationUIDataflowTests(unittest.TestCase):
         page = MatrixCalculationPage(object(), self.group_id, "STEEL")
         page.current_result = {
             "target": "Fe",
-            "interfering": "C",
-            "type": "L",
-            "coeff": 0.25,
+            "terms": [{"element": "C", "type": "L"}],
+            "coefficients": [{"element": "C", "type": "L", "coefficient": 0.25}],
             "point_count": 2,
             "r2": 0.9,
             "rmse": 0.1,
@@ -121,15 +121,19 @@ class MatrixCalculationUIDataflowTests(unittest.TestCase):
 
         page = MatrixCalculationPage(object(), self.group_id, "STEEL")
         self.assertEqual(page.target_combo.itemData(0), "Fe")
-        self.assertEqual(page.target_combo.itemText(0), "1  Fe")
+        self.assertEqual(
+            page.target_combo.itemText(0), "AR-No. 1  |  ITG 1  |  ELE FE  |  NAME Fe"
+        )
 
     def test_invalid_matrix_pair_data_is_reported_as_calculation_failure(self):
         from ui.regression.matrix_calculation_page import MatrixCalculationPage
 
         page = MatrixCalculationPage(object(), self.group_id, "STEEL")
-        page._build_pairs = lambda target, interfering: [
-            {"sample": "STD1", "c0": float("nan"), "true": 10.0, "interfering": 2.0}
-        ]
+        page.elem_table.item(0, page.COL_USE).setCheckState(Qt.CheckState.Checked)
+        page._build_samples = lambda target, terms: {"skipped": [], "samples": [
+            {"sample": "STD1", "c0": float("nan"), "true": 10.0, "contents": {"C": 2.0}},
+            {"sample": "STD2", "c0": 18.0, "true": 20.0, "contents": {"C": 4.0}},
+        ]}
         page._show_msg = lambda *args, **kwargs: setattr(page, "validation_message", args[1])
         page._on_calculate()
 

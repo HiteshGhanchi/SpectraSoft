@@ -1,38 +1,25 @@
 """
 SpectraSoft — Matrix Coefficient Calculation Page
 
-This page calculates Page 6 matrix correction coefficients.
+This page calculates the Page 6 matrix correction coefficients (manual 7.4-7.5).
 
-Inputs:
-1. Job 7 measured drift-corrected intensities:
-       AnalyticalGroup.page_05_wc_measurements
+For one element to be corrected (the target) it fits every chosen matrix element
+together, by multiple regression:
 
-2. Certified chemical standard values:
-       AnalyticalGroup.page_05_chemical_standards
+    C = C0 (1 + sum dj Cj) + sum lj Cj
 
-3. Page 5 working curve coefficients:
-       AnalyticalGroup.page_05_wc
+    L element:  true - C0 gets  l * Cj        (overlapping effect)
+    D element:  true - C0 gets  d * C0 * Cj   (absorption / excitation effect)
 
-Output:
-    AnalyticalGroup.page_06_matrix["corrections"]
+    C0 = content from the target's working curve before matrix correction
+    Cj = certified content of matrix element j
 
-Correction types:
+Fitting the elements one by one would give wrong coefficients, because analysis
+applies all of a target's rows together. Standards whose FLAG mark (set on the
+Regression Calculation page) is "*" or "/" are left out. The page shows the
+corrected content (CAL. CONT.), R. VALUE and S.D. = sqrt(sum R^2 / (n - 1)).
 
-L correction:
-    C_true ≈ C0 + l * Cj
-
-    l = Σ(Cj * error) / Σ(Cj^2)
-
-D correction:
-    C_true ≈ C0 * (1 + d * Cj)
-
-    error = C_true - C0
-    d = Σ((C0 * Cj) * error) / Σ((C0 * Cj)^2)
-
-Where:
-    C_true = certified target concentration
-    C0     = concentration calculated from Page 5 before matrix correction
-    Cj     = certified interfering element concentration
+Filing creates one inactive Page 6 candidate per matrix element; Page 6 activates.
 """
 
 from PyQt6.QtWidgets import (
@@ -44,13 +31,17 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 
 from core.analysis.channel_identity import channel_keys
+from core.analysis.job_channels import job_channel_rows, load_master_names
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.analysis.matrix_correction_service import (
-    build_matrix_pairs,
-    calculate_matrix_coefficient,
+    build_matrix_samples,
+    calculate_matrix_fit,
 )
-from core.persistence.matrix_correction_repository import create_matrix_candidate
+from core.persistence.matrix_correction_repository import (
+    create_matrix_candidate,
+    get_active_matrix_corrections,
+)
 
 import csv
 
@@ -63,11 +54,12 @@ class MatrixCalculationPage(QWidget):
     It calculates D/L coefficients and files them into Page 6.
     """
 
-    COL_SAMPLE = 0
-    COL_C0 = 1
-    COL_TRUE = 2
-    COL_INTERF = 3
-    COL_ERROR = 4
+    COL_USE = 0
+    COL_AR = 1
+    COL_ITG = 2
+    COL_ELE = 3
+    COL_NAME = 4
+    COL_TYPE = 5
 
     def __init__(self, main_window, group_id: int, group_name: str):
         super().__init__()
@@ -76,10 +68,10 @@ class MatrixCalculationPage(QWidget):
         self.group_id = group_id
         self.group_name = group_name
 
-        self.element_names = []
-        self.ar_lookup = {}
-
+        self.channels = []        # [{"key","ar_no","itg","ele","name","text"}]
         self.current_result = None
+        self.current_samples = []
+        self._loading = False
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -88,8 +80,8 @@ class MatrixCalculationPage(QWidget):
 
         self._load_elements()
         self._build_ui()
-        self._populate_combos()
-        self._refresh_table()
+        self._populate_target_combo()
+        self._on_target_changed()
 
     # =========================================================================
     # UI
@@ -141,12 +133,13 @@ class MatrixCalculationPage(QWidget):
 
         # ── Info ─────────────────────────────────────────────────────────
         info = QLabel(
-            "Select target element, interfering element, and correction type. "
-            "The page compares Page 5 calculated concentration with certified "
-            "standard values and files the calculated D/L coefficient into Page 6."
+            "Choose the element to be corrected, tick every matrix element that "
+            "affects it and mark each L (overlapping) or D (absorption). All are "
+            "fitted together: C = C0 (1 + sum dj Cj) + sum lj Cj. Standards flagged "
+            "* or / on the Regression page are left out."
         )
         info.setWordWrap(True)
-        info.setFixedHeight(42)
+        info.setFixedHeight(52)
         info.setStyleSheet(
             "QLabel{"
             "background:#f0ece4;"
@@ -158,40 +151,19 @@ class MatrixCalculationPage(QWidget):
         )
         outer_layout.addWidget(info)
 
-        # ── Controls ─────────────────────────────────────────────────────
+        # ── Target ───────────────────────────────────────────────────────
         controls = QHBoxLayout()
         controls.setSpacing(8)
 
-        lbl_target = QLabel("Target:")
+        lbl_target = QLabel("Element to be corrected:")
         lbl_target.setStyleSheet("font:9pt Arial;color:black;")
         controls.addWidget(lbl_target)
 
         self.target_combo = QComboBox()
-        self.target_combo.setFixedWidth(150)
+        self.target_combo.setMinimumWidth(380)
         self.target_combo.setStyleSheet(self._combo_style())
-        self.target_combo.currentIndexChanged.connect(self._refresh_table)
+        self.target_combo.currentIndexChanged.connect(self._on_target_changed)
         controls.addWidget(self.target_combo)
-
-        lbl_type = QLabel("D/L:")
-        lbl_type.setStyleSheet("font:9pt Arial;color:black;")
-        controls.addWidget(lbl_type)
-
-        self.type_combo = QComboBox()
-        self.type_combo.setFixedWidth(70)
-        self.type_combo.addItems(["L", "D"])
-        self.type_combo.setStyleSheet(self._combo_style())
-        self.type_combo.currentIndexChanged.connect(self._refresh_table)
-        controls.addWidget(self.type_combo)
-
-        lbl_interf = QLabel("Interfering:")
-        lbl_interf.setStyleSheet("font:9pt Arial;color:black;")
-        controls.addWidget(lbl_interf)
-
-        self.interf_combo = QComboBox()
-        self.interf_combo.setFixedWidth(150)
-        self.interf_combo.setStyleSheet(self._combo_style())
-        self.interf_combo.currentIndexChanged.connect(self._refresh_table)
-        controls.addWidget(self.interf_combo)
 
         controls.addStretch()
 
@@ -201,16 +173,27 @@ class MatrixCalculationPage(QWidget):
 
         outer_layout.addLayout(controls)
 
+        # ── Matrix elements: tick the ones that correct this target ───────
+        self.elem_table = QTableWidget()
+        self.elem_table.setColumnCount(6)
+        self.elem_table.setHorizontalHeaderLabels(
+            ["Use", "AR-No.", "ITG", "ELE", "NAME", "D/L"]
+        )
+        self.elem_table.verticalHeader().setVisible(False)
+        self.elem_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.elem_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.elem_table.horizontalHeader().setSectionsClickable(False)
+        self.elem_table.horizontalHeader().setStretchLastSection(False)
+        for col, width in enumerate((60, 90, 90, 140, 140, 100)):
+            self.elem_table.setColumnWidth(col, width)
+        self.elem_table.setFixedHeight(150)
+        self.elem_table.itemChanged.connect(self._on_matrix_selection_changed)
+        outer_layout.addWidget(self.elem_table)
+
         # ── Table ────────────────────────────────────────────────────────
         self.table = QTableWidget()
-        self.table.setColumnCount(5)
-        self.table.setHorizontalHeaderLabels([
-            "Sample",
-            "Target C0",
-            "Certified Target",
-            "Certified Interfering",
-            "Error"
-        ])
+        self.table.setColumnCount(6)
+        self.table.setHorizontalHeaderLabels([])
 
         self.table.setStyleSheet(
             "QTableWidget{"
@@ -247,18 +230,30 @@ class MatrixCalculationPage(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionsClickable(False)
         header.setHighlightSections(False)
-        header.setStretchLastSection(True)
+        header.setStretchLastSection(False)
 
-        self.table.setColumnWidth(self.COL_SAMPLE, 140)
-        self.table.setColumnWidth(self.COL_C0, 120)
-        self.table.setColumnWidth(self.COL_TRUE, 140)
-        self.table.setColumnWidth(self.COL_INTERF, 150)
-        self.table.setColumnWidth(self.COL_ERROR, 120)
-
-        for col in range(5):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
 
         outer_layout.addWidget(self.table, stretch=1)
+
+        self.table.setMinimumHeight(120)
+        self.elem_table.setStyleSheet(self.table.styleSheet())
+
+        # ── Coefficients (manual Disp. 5) ────────────────────────────────
+        self.coeff_table = QTableWidget()
+        self.coeff_table.setColumnCount(7)
+        self.coeff_table.setHorizontalHeaderLabels(
+            ["AR-No.", "ITG", "ELE", "NAME", "D/L", "Coefficient", "Applied as"]
+        )
+        self.coeff_table.verticalHeader().setVisible(False)
+        self.coeff_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.coeff_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.coeff_table.horizontalHeader().setSectionsClickable(False)
+        self.coeff_table.horizontalHeader().setStretchLastSection(True)
+        for col, width in enumerate((80, 80, 120, 120, 60, 160)):
+            self.coeff_table.setColumnWidth(col, width)
+        self.coeff_table.setFixedHeight(130)
+        self.coeff_table.setStyleSheet(self.table.styleSheet())
+        outer_layout.addWidget(self.coeff_table)
 
         # ── Result Label ─────────────────────────────────────────────────
         self.result_label = QLabel("COEFF. = —")
@@ -366,8 +361,7 @@ class MatrixCalculationPage(QWidget):
     # =========================================================================
 
     def _load_elements(self):
-        self.element_names = []
-        self.ar_lookup = {}
+        self.channels = []
 
         session = get_session()
 
@@ -375,54 +369,102 @@ class MatrixCalculationPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and isinstance(group.page_03_channel, list):
-                for channel in channel_keys(group.page_03_channel):
-                    label = str(channel["label"]).strip()
-                    if not label:
+                keys = {
+                    int(c["ar_no"]): c["key"]
+                    for c in channel_keys(group.page_03_channel)
+                }
+                rows = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
+                for row in rows:
+                    key = keys.get(row["ar_no"])
+                    if key is None or not str(row["label"]).strip():
                         continue
-                    display = f"{channel['ar_no']}  {label}"
-                    self.element_names.append(display)
-                    self.ar_lookup[channel["key"].upper()] = {
-                        "ar_no": str(channel["ar_no"]),
-                        "name": display,
-                        "element": channel["key"],
-                    }
+                    self.channels.append({
+                        "key": key,
+                        "ar_no": row["ar_no"],
+                        "itg": row["itg"],
+                        "ele": row["ele"],
+                        "name": row["name"],
+                        "text": (
+                            f"AR-No. {row['ar_no']}  |  ITG {row['itg']}  |  "
+                            f"ELE {row['ele']}  |  NAME {row['name']}"
+                        ),
+                    })
 
         finally:
             session.close()
 
-    def _populate_combos(self):
+    def _channel(self, key: str) -> dict:
+        wanted = str(key).strip().upper()
+        for channel in self.channels:
+            if channel["key"].upper() == wanted:
+                return channel
+        return {"key": key, "ar_no": "", "itg": "", "ele": key, "name": "", "text": key}
+
+    def _populate_target_combo(self):
+        self.target_combo.blockSignals(True)
         self.target_combo.clear()
-        self.interf_combo.clear()
+        for channel in self.channels:
+            self.target_combo.addItem(channel["text"], channel["key"])
+        self.target_combo.blockSignals(False)
 
-        for elem in self.element_names:
-            info = next(
-                (value for value in self.ar_lookup.values() if value.get("name") == elem),
-                {},
-            )
-            element_key = info.get("element", elem)
-            self.target_combo.addItem(elem, element_key)
-            self.interf_combo.addItem(elem, element_key)
-
-        if len(self.element_names) > 1:
-            self.interf_combo.setCurrentIndex(1)
-
-    def _load_group_data(self):
+    def _registered_terms(self, target: str) -> dict:
+        """{matrix element key: type} already filed for this target (manual 7.5)."""
         session = get_session()
-
         try:
-            group = session.get(AnalyticalGroup, self.group_id)
-
-            if not group:
-                return {}, {}, {}
-
-            return (
-                group.page_05_wc_measurements or {},
-                group.page_05_chemical_standards or {},
-                group.page_05_wc or {},
-            )
-
+            rows = get_active_matrix_corrections(session, self.group_id)
+            return {
+                str(row.interfering_element_key).upper(): str(row.correction_type).upper()
+                for row in rows
+                if str(row.target_element_key).upper() == str(target).upper()
+            }
         finally:
             session.close()
+
+    def _on_target_changed(self, _index=None):
+        """A new element to be corrected: list the other elements as candidates."""
+        target = self._target_element()
+        registered = self._registered_terms(target) if target else {}
+
+        self._loading = True
+        try:
+            self.elem_table.setRowCount(0)
+            others = [c for c in self.channels if c["key"].upper() != target.upper()]
+            self.elem_table.setRowCount(len(others))
+            for row, channel in enumerate(others):
+                use = QTableWidgetItem()
+                use.setFlags(
+                    Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
+                )
+                use.setCheckState(
+                    Qt.CheckState.Checked if channel["key"].upper() in registered
+                    else Qt.CheckState.Unchecked
+                )
+                use.setData(Qt.ItemDataRole.UserRole, channel["key"])
+                self.elem_table.setItem(row, self.COL_USE, use)
+                for col, value in (
+                    (self.COL_AR, channel["ar_no"]), (self.COL_ITG, channel["itg"]),
+                    (self.COL_ELE, channel["ele"]), (self.COL_NAME, channel["name"]),
+                ):
+                    item = QTableWidgetItem(str(value))
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    self.elem_table.setItem(row, col, item)
+
+                combo = QComboBox()
+                combo.addItems(["L", "D"])
+                combo.setCurrentText(registered.get(channel["key"].upper(), "L"))
+                combo.setStyleSheet(self._combo_style())
+                combo.currentIndexChanged.connect(self._refresh_table)
+                self.elem_table.setCellWidget(row, self.COL_TYPE, combo)
+        finally:
+            self._loading = False
+
+        self._refresh_table()
+
+    def _on_matrix_selection_changed(self, _item=None):
+        if not self._loading:
+            self._refresh_table()
 
     # =========================================================================
     # Current Selections
@@ -431,118 +473,105 @@ class MatrixCalculationPage(QWidget):
     def _target_element(self) -> str:
         return str(self.target_combo.currentData() or "").strip()
 
-    def _interfering_element(self) -> str:
-        return str(self.interf_combo.currentData() or "").strip()
-
-    def _correction_type(self) -> str:
-        value = str(self.type_combo.currentText() or "").strip().upper()
-        return value if value in ["D", "L"] else "L"
+    def _selected_terms(self) -> list:
+        """[{"element": key, "type": "L"/"D"}] for the ticked matrix elements."""
+        terms = []
+        for row in range(self.elem_table.rowCount()):
+            use = self.elem_table.item(row, self.COL_USE)
+            if use is None or use.checkState() != Qt.CheckState.Checked:
+                continue
+            combo = self.elem_table.cellWidget(row, self.COL_TYPE)
+            terms.append({
+                "element": str(use.data(Qt.ItemDataRole.UserRole)),
+                "type": combo.currentText() if combo else "L",
+            })
+        return terms
 
     # =========================================================================
     # Data Pairing
     # =========================================================================
 
-    def _refresh_table(self):
-        self.current_result = None
-        self.result_label.setText("COEFF. = —")
-
-        target = self._target_element()
-        interfering = self._interfering_element()
-
-        if not target or not interfering:
-            self.table.setRowCount(0)
-            self.points_label.setText("Points: 0")
-            return
-
-        try:
-            pairs = self._build_pairs(target, interfering)
-        except ValueError as error:
-            self._show_msg(
-                "Calculation Failed",
-                str(error),
-                QMessageBox.Icon.Warning,
-            )
-            return
-
-        self.table.setRowCount(len(pairs))
-
-        for row_idx, pair in enumerate(pairs):
-            sample_item = QTableWidgetItem(pair["sample"])
-            sample_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row_idx, self.COL_SAMPLE, sample_item)
-
-            c0_item = QTableWidgetItem(f"{pair['c0']:.6f}")
-            c0_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(row_idx, self.COL_C0, c0_item)
-
-            true_item = QTableWidgetItem(f"{pair['true']:.6f}")
-            true_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(row_idx, self.COL_TRUE, true_item)
-
-            interf_item = QTableWidgetItem(f"{pair['interfering']:.6f}")
-            interf_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(row_idx, self.COL_INTERF, interf_item)
-
-            error_item = QTableWidgetItem(f"{pair['error']:.6f}")
-            error_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(row_idx, self.COL_ERROR, error_item)
-
-        self.table.resizeRowsToContents()
-        self.points_label.setText(f"Points: {len(pairs)}")
-
-    def _build_pairs(self, target: str, interfering: str) -> list:
+    def _build_samples(self, target: str, terms: list) -> dict:
         session = get_session()
         try:
-            return build_matrix_pairs(
+            return build_matrix_samples(
                 session,
                 self.group_id,
                 target,
-                interfering,
+                [term["element"] for term in terms],
             )
         finally:
             session.close()
 
-    def _dict_get_case_insensitive(self, data: dict, key: str):
-        target = str(key).strip().upper()
+    def _refresh_table(self, *_args):
+        """Show the standards the fit would use for the selection (no result yet)."""
+        if self._loading:
+            return
 
-        for k, v in data.items():
-            if str(k).strip().upper() == target:
-                return v
+        self.current_result = None
+        self.result_label.setText("COEFF. = —")
+        self.coeff_table.setRowCount(0)
 
-        return None
+        target = self._target_element()
+        terms = self._selected_terms()
+        self.current_samples = []
+        skipped = []
 
-    def _page5_coeff_lookup(self, page5_data: dict) -> dict:
-        lookup = {}
+        if target and terms:
+            try:
+                built = self._build_samples(target, terms)
+            except ValueError as error:
+                self._show_msg("Calculation Failed", str(error), QMessageBox.Icon.Warning)
+                built = {"samples": [], "skipped": []}
+            self.current_samples = built["samples"]
+            skipped = built["skipped"]
 
-        if not isinstance(page5_data, dict):
-            return lookup
+        self._fill_sample_table(terms)
 
-        rows = page5_data.get("coefficients", [])
+        text = f"Points: {len(self.current_samples)}"
+        if skipped:
+            text += "   left out: " + ", ".join(
+                f"{entry['sample']} ({entry['reason']}"
+                + (f" {entry['flag']}" if entry.get("flag") else "") + ")"
+                for entry in skipped
+            )
+        self.points_label.setText(text)
 
-        if not isinstance(rows, list):
-            return lookup
+    @staticmethod
+    def _number(value: float, decimals: int = 6) -> str:
+        """Fixed decimals; a value that rounds to zero never shows as -0.000000."""
+        text = f"{float(value):.{decimals}f}"
+        return text[1:] if text.startswith("-") and float(text) == 0.0 else text
 
-        for row in rows:
-            for key in ["element", "name", "ele"]:
-                value = str(row.get(key, "")).strip().upper()
+    def _fill_sample_table(self, terms: list, points: list | None = None):
+        """Sample | FLAG | C0 | CONT. | one Cj per matrix element | CAL. CONT. | R. VALUE."""
+        by_sample = {point["sample"]: point for point in points or []}
+        headers = ["Sample", "FLAG", "C0", "CONT."]
+        headers += [self._channel(term["element"])["ele"] for term in terms]
+        headers += ["CAL. CONT.", "R. VALUE"]
 
-                if value:
-                    lookup[value] = row
+        self.table.clearContents()
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
+        self.table.setRowCount(len(self.current_samples))
+        for col in range(len(headers)):
+            self.table.setColumnWidth(col, 120)
 
-        return lookup
-
-    def _apply_working_curve_for_element(self, intensity: float, coeff: dict) -> float:
-        a = self._to_float(coeff.get("a", 0.0), 0.0)
-        b = self._to_float(coeff.get("b", 0.0), 0.0)
-        c = self._to_float(coeff.get("c", 1.0), 1.0)
-        d = self._to_float(coeff.get("d", 0.0), 0.0)
-
-        return (
-            a * (intensity ** 3) +
-            b * (intensity ** 2) +
-            c * intensity +
-            d
-        )
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        for row, sample in enumerate(self.current_samples):
+            cells = [sample["sample"], sample.get("flag") or "",
+                     f"{sample['c0']:.6f}", f"{sample['true']:.6f}"]
+            cells += [f"{sample['contents'][term['element'].upper()]:.6f}" for term in terms]
+            point = by_sample.get(sample["sample"])
+            cells += [self._number(point["predicted"]) if point else "",
+                      self._number(point["residual"]) if point else ""]
+            for col, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter if col < 2 else right
+                )
+                self.table.setItem(row, col, item)
+        self.table.resizeRowsToContents()
 
     # =========================================================================
     # Calculation
@@ -550,44 +579,47 @@ class MatrixCalculationPage(QWidget):
 
     def _on_calculate(self):
         target = self._target_element()
-        interfering = self._interfering_element()
-        corr_type = self._correction_type()
+        terms = self._selected_terms()
 
-        if not target or not interfering:
+        if not target:
             self._show_msg(
                 "Missing Selection",
-                "Please select target and interfering elements.",
+                "Please select the element to be corrected.",
                 QMessageBox.Icon.Warning
             )
             return
 
-        if target.upper() == interfering.upper():
+        if not terms:
             self._show_msg(
-                "Invalid Selection",
-                "Target and interfering element cannot be the same.",
+                "Missing Selection",
+                "Tick at least one matrix element.",
                 QMessageBox.Icon.Warning
             )
             return
 
         try:
-            pairs = self._build_pairs(target, interfering)
+            built = self._build_samples(target, terms)
         except ValueError as error:
             self.table.setRowCount(0)
             self.points_label.setText("Points: 0")
             self.result_label.setText(str(error))
             return
 
-        if not pairs:
+        samples = built["samples"]
+        self.current_samples = samples
+
+        if not samples:
             self._show_msg(
                 "No Valid Data",
-                "No valid paired data found.\n\n"
-                "Check Job 7 measurements, Chemical Standards, and Page 5 coefficients.",
+                "No valid data found for these elements.\n\n"
+                "Check Job 7 measurements, Chemical Standards, the active working "
+                "curve of the target, and the FLAG marks on the Regression page.",
                 QMessageBox.Icon.Warning
             )
             return
 
         try:
-            result = calculate_matrix_coefficient(pairs, corr_type)
+            result = calculate_matrix_fit(samples, terms)
         except Exception as e:
             self._show_msg(
                 "Calculation Failed",
@@ -598,47 +630,67 @@ class MatrixCalculationPage(QWidget):
 
         self.current_result = {
             "target": target,
-            "interfering": interfering,
-            "type": corr_type,
-            "coeff": result["coefficient"],
+            "terms": terms,
+            "coefficients": result["coefficients"],
             "point_count": result["point_count"],
             "r2": result["r2"],
             "rmse": result["rmse"],
+            "sd": result["sd"],
             "working_curve_id": next(
-                (pair.get("working_curve_id") for pair in pairs if pair.get("working_curve_id")),
+                (s.get("working_curve_id") for s in samples if s.get("working_curve_id")),
                 None,
             ),
         }
 
-        self.result_label.setText(
-            f"COEFF. = {result['coefficient']:.6f}     "
-            f"Type = {corr_type}     "
-            f"Target = {target}     "
-            f"Interfering = {interfering}     "
+        self._fill_sample_table(terms, result["points"])
+        self._fill_coefficient_table(result["coefficients"])
+
+        r2 = result["r2"]
+        text = (
+            f"S.D. = {result['sd']:.6f}     "
             f"Points = {result['point_count']}     "
             f"Working Curve ID = {self.current_result['working_curve_id'] or 'legacy'}     "
-            f"R² = {result['r2'] if result['r2'] is not None else '—'}     "
-            f"RMSE = {result['rmse']:.6f}"
+            f"R² = {f'{r2:.6f}' if r2 is not None else '—'}"
         )
+        if result["warnings"]:
+            text += "     " + result["warnings"][0]
+        self.result_label.setText(text)
+
+    def _fill_coefficient_table(self, coefficients: list):
+        self.coeff_table.setRowCount(len(coefficients))
+        for row, entry in enumerate(coefficients):
+            channel = self._channel(entry["element"])
+            applied = (
+                "C0 + l · Cj" if entry["type"] == "L" else "C0 · (1 + d · Cj)"
+            )
+            cells = [channel["ar_no"], channel["itg"], channel["ele"], channel["name"],
+                     entry["type"], f"{entry['coefficient']:.8f}", applied]
+            for col, value in enumerate(cells):
+                item = QTableWidgetItem(str(value))
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter if col != 5
+                    else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                )
+                self.coeff_table.setItem(row, col, item)
 
     def _on_file_to_page6(self):
+        # always from the elements and flags selected now
+        self._on_calculate()
+
         if not self.current_result:
-            self._on_calculate()
+            return
 
-            if not self.current_result:
-                return
+        count = self._file_current_result_to_page6()
 
-        self._file_current_result_to_page6()
+        self._show_msg(
+            "Filed",
+            f"{count} matrix coefficient(s) filed as inactive Page 6 candidates.\n\n"
+            "They are not used by analyses until each is activated on Page 6."
+        )
 
-        self._show_msg("Filed", "Matrix coefficient filed as an inactive Page 6 candidate.")
-
-    def _file_current_result_to_page6(self):
+    def _file_current_result_to_page6(self) -> int:
         result = self.current_result
-
-        target = result["target"]
-        interfering = result["interfering"]
-        corr_type = result["type"]
-        coeff = result["coeff"]
+        filed = 0
 
         session = get_session()
 
@@ -646,27 +698,31 @@ class MatrixCalculationPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if not group:
-                return
+                return 0
 
-            create_matrix_candidate(
-                session,
-                self.group_id,
-                target,
-                interfering,
-                corr_type,
-                coeff,
-                source_working_curve_id=result.get("working_curve_id"),
-                point_count=result.get("point_count", 0),
-                fit_stats={"r2": result.get("r2"), "rmse": result.get("rmse")},
-            )
+            for entry in result["coefficients"]:
+                create_matrix_candidate(
+                    session,
+                    self.group_id,
+                    result["target"],
+                    entry["element"],
+                    entry["type"],
+                    entry["coefficient"],
+                    source_working_curve_id=result.get("working_curve_id"),
+                    point_count=result.get("point_count", 0),
+                    fit_stats={"r2": result.get("r2"), "rmse": result.get("rmse")},
+                )
+                filed += 1
 
-            # The candidate remains inactive. Do not write it to legacy Page 6
+            # The candidates remain inactive. Do not write them to legacy Page 6
             # JSON because legacy consumers treat every stored row as active.
-            # Page 6 synchronizes the compatibility JSON when the candidate is
+            # Page 6 synchronizes the compatibility JSON when a candidate is
             # explicitly activated.
 
         finally:
             session.close()
+
+        return filed
 
     # =========================================================================
     # Helpers
@@ -723,12 +779,12 @@ class MatrixCalculationPage(QWidget):
 
     def _on_export_csv(self):
         target = self._target_element()
-        interfering = self._interfering_element()
+        terms = self._selected_terms()
 
-        if not target or not interfering:
+        if not target or not terms:
             self._show_msg(
                 "Missing Selection",
-                "Please select target and interfering elements.",
+                "Please select the element to be corrected and its matrix elements.",
                 QMessageBox.Icon.Warning
             )
             return
@@ -736,7 +792,7 @@ class MatrixCalculationPage(QWidget):
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Export Matrix Calculation Data",
-            f"matrix_{target}_{interfering}.csv",
+            f"matrix_{target}.csv",
             "CSV Files (*.csv)"
         )
 
@@ -744,32 +800,32 @@ class MatrixCalculationPage(QWidget):
             return
 
         try:
-            pairs = self._build_pairs(target, interfering)
-
             with open(path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
+                writer.writerow(["Element to be corrected", self._channel(target)["text"]])
 
-                writer.writerow([
-                    "Sample",
-                    "Target C0",
-                    "Certified Target",
-                    "Certified Interfering",
-                    "Error"
-                ])
-
-                for pair in pairs:
+                headers = [
+                    self.table.horizontalHeaderItem(col).text()
+                    for col in range(self.table.columnCount())
+                ]
+                writer.writerow(headers)
+                for row in range(self.table.rowCount()):
                     writer.writerow([
-                        pair["sample"],
-                        f"{pair['c0']:.6f}",
-                        f"{pair['true']:.6f}",
-                        f"{pair['interfering']:.6f}",
-                        f"{pair['error']:.6f}",
+                        self.table.item(row, col).text() if self.table.item(row, col) else ""
+                        for col in range(self.table.columnCount())
                     ])
 
                 if self.current_result:
                     writer.writerow([])
-                    writer.writerow(["Type", self.current_result["type"]])
-                    writer.writerow(["Coefficient", self.current_result["coeff"]])
+                    writer.writerow(["AR-No.", "ITG", "ELE", "NAME", "D/L", "Coefficient"])
+                    for entry in self.current_result["coefficients"]:
+                        channel = self._channel(entry["element"])
+                        writer.writerow([
+                            channel["ar_no"], channel["itg"], channel["ele"],
+                            channel["name"], entry["type"], entry["coefficient"],
+                        ])
+                    writer.writerow(["S.D.", self.current_result["sd"]])
+                    writer.writerow(["Points", self.current_result["point_count"]])
 
             self._show_msg(
                 "Exported",

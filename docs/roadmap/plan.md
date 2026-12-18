@@ -805,12 +805,13 @@ correction coefficients to page 6.
 ### Known issues
 - Job 7 filing was not saved (fixed in Chapter 0 — verify here).
 - Regression Calculation now follows manual 7.3 (FLAG marks, S.D., all three
-  curves, AR / ITG / ELE / NAME picker) and has tests. Still open: the Matrix
-  Calculation page does not read the FLAG marks yet (`--` and `/` / `*` decide
-  which standards it may use, manual 7.3 (5)); registering a working curve should
-  clear that element's matrix coefficients to 0.0 (manual 7.3 (7)), which the app
-  does not do; the intensity of a standard cannot be edited on the page (manual
-  7.3 (5), -0.1 = unused).
+  curves, AR / ITG / ELE / NAME picker) and Matrix Calculation fits all matrix
+  elements of a target together (manual 7.4-7.5 Type 1) and leaves out standards
+  flagged `*` or `/`; both have tests. Still open: Type 2 (the curve and the
+  coefficients fitted in one regression) is not built; registering a working
+  curve should clear that element's matrix coefficients to 0.0 (manual 7.3 (7)),
+  which the app does not do; the intensity of a standard cannot be edited on the
+  Regression page (manual 7.3 (5), -0.1 = unused).
 - Chemical Standards page has no tests.
 
 ### Review checklist
