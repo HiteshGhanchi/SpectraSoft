@@ -52,7 +52,7 @@ class DriftJobTableTests(unittest.TestCase):
         from PyQt6.QtWidgets import QLabel, QTableWidget
 
         page = Job2RecalPage.__new__(Job2RecalPage)
-        page.channels = [{"ar_no": 1, "label": "Fe"}]
+        page.channels = [{"ar_no": 1, "itg": 17, "ele": "Fe", "name": "Fe", "label": "Fe"}]
         page.results = [{1: 0.75}]
         page.table = QTableWidget()
         page.status_label = QLabel()
@@ -61,7 +61,7 @@ class DriftJobTableTests(unittest.TestCase):
 
         page._update_table()
 
-        self.assertEqual(page.table.item(0, 1).text(), "0.75000")
+        self.assertEqual(page.table.item(0, 4).text(), "0.75000")
 
 
 if __name__ == "__main__":

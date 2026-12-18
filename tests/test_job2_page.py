@@ -26,8 +26,10 @@ def make_page(sample="K1", n=1):
     page = Job2RecalPage.__new__(Job2RecalPage)
     page.group_id = 1
     page.channels = [
-        {"ar_no": 1, "label": "FE"}, {"ar_no": 2, "label": "MN"},
-        {"ar_no": 3, "label": "MN"}, {"ar_no": 4, "label": "C"},
+        {"ar_no": 1, "itg": 1, "ele": "FE", "name": "FE", "label": "FE"},
+        {"ar_no": 2, "itg": 4, "ele": "MN1", "name": "MN", "label": "MN"},
+        {"ar_no": 3, "itg": 5, "ele": "MN2", "name": "MN", "label": "MN"},
+        {"ar_no": 4, "itg": 7, "ele": "C", "name": "C", "label": "C"},
     ]
     page.results = []
     page.sample_results = {}
@@ -78,7 +80,7 @@ class Job2PageTests(unittest.TestCase):
         page._update_table()
 
         self.assertEqual(page.table.rowCount(), 1)
-        self.assertEqual(page.table.item(0, 0).text(), "C")
+        self.assertEqual(page.table.item(0, 0).text(), "4")
 
     def test_cal_files_k_by_ar_for_all_stored_samples_and_shows_it(self):
         page = make_page()
@@ -97,9 +99,9 @@ class Job2PageTests(unittest.TestCase):
         self.assertEqual(rows[1]["alpha"], "2.0000")            # alpha/beta untouched
         session.commit.assert_called_once_with()
 
-        shown = [page.result_table.item(r, 1).text() for r in range(page.result_table.rowCount())]
+        shown = [page.result_table.item(r, 3).text() for r in range(page.result_table.rowCount())]
         self.assertEqual(shown, ["MN", "MN", "C"])
-        self.assertEqual(page.result_table.item(0, 4).text(), "2.0000")  # alpha shown
+        self.assertEqual(page.result_table.item(0, 6).text(), "2.0000")  # alpha shown
         message = box.information.call_args.args[2]
         self.assertIn("Rows updated: 2", message)
         self.assertIn("K sample not measured yet", message)

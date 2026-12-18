@@ -42,7 +42,14 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from core.analysis.channel_identity import channel_labels
+from core.analysis.job_channels import (
+    CHANNEL_COLUMNS,
+    average,
+    burn_table_data,
+    channel_cells,
+    job_channel_rows,
+    load_master_names,
+)
 from core.analysis.drift_service import (
     ONE_POINT_SKIP_REASONS,
     recalibrate_one_point,
@@ -410,7 +417,9 @@ class Job2RecalPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                self.channels = channel_labels(group.page_03_channel)
+                self.channels = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
 
         finally:
             session.close()
@@ -505,19 +514,7 @@ class Job2RecalPage(QWidget):
 
     def _table_data(self, channels: list):
         """(headers, rows of text) for the given channels and the burns so far."""
-        averages = self._calculate_averages()
-        headers = ["Element", "AVE"] + [f"N={i + 1}" for i in range(len(self.results))]
-        rows = []
-        for channel in channels:
-            ar_no = channel["ar_no"]
-            row = [
-                channel["label"],
-                f"{averages[ar_no]:.5f}" if ar_no in averages else "",
-            ]
-            for burn in self.results:
-                row.append(f"{float(burn[ar_no]):.5f}" if ar_no in burn else "")
-            rows.append(row)
-        return headers, rows
+        return burn_table_data(channels, self.results)
 
     def _update_table(self):
         if not self.channels:
@@ -540,7 +537,7 @@ class Job2RecalPage(QWidget):
             for col, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignCenter if col == 0
+                    Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
                     else Qt.AlignmentFlag.AlignRight
                 )
                 self.table.setItem(row_index, col, item)
@@ -553,17 +550,9 @@ class Job2RecalPage(QWidget):
 
         for channel in self.channels:
             ar_no = channel["ar_no"]
-            values = []
-
-            for burn in self.results:
-                if ar_no in burn:
-                    try:
-                        values.append(float(burn[ar_no]))
-                    except (TypeError, ValueError):
-                        pass
-
-            if values:
-                averages[ar_no] = sum(values) / len(values)
+            mean = average(burn.get(ar_no) for burn in self.results)
+            if mean is not None:
+                averages[ar_no] = mean
 
         return averages
 
@@ -841,7 +830,8 @@ class Job2RecalPage(QWidget):
 
     def _show_k_results(self, details: list):
         """Manual 9.5 step 9: show k with the current alpha and beta on screen."""
-        headers = ["AR-No.", "Element", "K", "I(K)", "alpha", "beta", "k", "Result"]
+        headers = list(CHANNEL_COLUMNS) + ["K", "I(K)", "alpha", "beta", "k", "Result"]
+        by_ar = {channel["ar_no"]: channel for channel in self.channels}
         self.result_table.setColumnCount(len(headers))
         self.result_table.setHorizontalHeaderLabels(headers)
         shown = [d for d in details if d["status"] != "not_registered"]
@@ -851,9 +841,9 @@ class Job2RecalPage(QWidget):
             return "" if value is None else f"{value:.{places}f}"
 
         for row_index, detail in enumerate(shown):
-            cells = [
-                str(detail["ar_no"] or ""),
-                detail["name"],
+            ar_no = detail["ar_no"]
+            channel = by_ar.get(ar_no) or {"ar_no": ar_no or "", "name": detail["name"]}
+            cells = channel_cells(channel) + [
                 detail["k_sample"],
                 number(detail["i_k"], 5),
                 number(detail["alpha"], 4),
@@ -865,7 +855,7 @@ class Job2RecalPage(QWidget):
             for col, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignCenter if col < 3
+                    Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS) + 1
                     else Qt.AlignmentFlag.AlignRight
                 )
                 self.result_table.setItem(row_index, col, item)
