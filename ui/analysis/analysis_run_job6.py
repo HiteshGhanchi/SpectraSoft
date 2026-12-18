@@ -12,7 +12,8 @@ Workflow:
 
        I_DC = k * (α * I + β)
 
-6. The table displays drift-corrected intensity values.
+6. The table displays drift-corrected intensity values, in the columns every
+   job uses: AR-No., ITG, ELE, NAME, AVE, N=1, ... (core/analysis/job_channels.py).
 
 Important:
 - Raw ADC is not displayed here.
@@ -32,18 +33,11 @@ from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
 from ui.analysis.job_page_style import restyle_job_page
-from core.analysis.channel_identity import (
-    channel_display_name,
-    channel_result_key,
-    normalized_channel_rows,
-)
+from core.analysis.job_channels import job_channel_rows, load_master_names
+from ui.analysis.job_table import fill_intensity_table
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
-from core.persistence.matrix_correction_repository import (
-    get_active_matrix_correction_dicts,
-    get_authoritative_matrix_correction_keys,
-)
 
 import csv
 
@@ -342,23 +336,10 @@ class Job6RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for index, entry in enumerate(
-                    normalized_channel_rows(group.page_03_channel)
-                ):
-                    ar_no = entry.get("ar_no", index + 1)
-                    itg = str(entry.get("itg", "")).strip()
-                    display_name = channel_display_name(entry, index)
-
-                    if not display_name:
-                        continue
-
-                    self.channel_rows.append({
-                        "ar_no": ar_no,
-                        "itg": itg,
-                        "label": f"AR {ar_no} | {display_name} | ITG {itg}",
-                        "result_key": channel_result_key(entry, index),
-                    })
-                    self.element_names.append(display_name)
+                self.channel_rows = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
+                self.element_names = [row["label"] for row in self.channel_rows]
 
         finally:
             session.close()
@@ -378,13 +359,6 @@ class Job6RunPage(QWidget):
             return {
                 "page_03_channel": group.page_03_channel or {},
                 "page_04_drift": group.page_04_drift or {},
-                "page_06_matrix": group.page_06_matrix or {},
-                "page_06_active_corrections": get_active_matrix_correction_dicts(
-                    session, self.group_id
-                ),
-                "page_06_authoritative_keys": get_authoritative_matrix_correction_keys(
-                    session, self.group_id
-                ),
             }
 
         finally:
@@ -403,66 +377,7 @@ class Job6RunPage(QWidget):
             )
             return
 
-        num_burns = len(self.results)
-        num_cols = 2 + num_burns
-
-        self.table.setRowCount(len(self.channel_rows))
-        self.table.setColumnCount(num_cols)
-
-        headers = ["Element", "AVE"]
-
-        for i in range(num_burns):
-            headers.append(f"N={i + 1}")
-
-        self.table.setHorizontalHeaderLabels(headers)
-
-        self.table.setColumnWidth(0, 90)
-        self.table.setColumnWidth(1, 90)
-
-        for i in range(num_burns):
-            self.table.setColumnWidth(2 + i, 90)
-
-        for row, channel in enumerate(self.channel_rows):
-            elem_item = QTableWidgetItem(channel["label"])
-            elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row, 0, elem_item)
-
-            values = []
-            for burn in self.results:
-                try:
-                    values.append(float(burn.get(channel["result_key"], 0.0)))
-                except (TypeError, ValueError):
-                    values.append(0.0)
-
-            if values:
-                avg_item = QTableWidgetItem(f"{sum(values) / len(values):.5f}")
-                avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 1, avg_item)
-
-                for burn_index, val in enumerate(values):
-                    val_item = QTableWidgetItem(f"{val:.5f}")
-                    val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                    self.table.setItem(row, 2 + burn_index, val_item)
-
-        self.table.resizeRowsToContents()
-
-    def _calculate_averages(self) -> dict:
-        averages = {}
-
-        for elem in self.element_names:
-            values = []
-
-            for burn in self.results:
-                if elem in burn:
-                    try:
-                        values.append(float(burn[elem]))
-                    except (TypeError, ValueError):
-                        pass
-
-            if values:
-                averages[elem] = sum(values) / len(values)
-
-        return averages
+        fill_intensity_table(self.table, self.channel_rows, self.results)
 
     def _update_footer_counts(self):
         self.an_label.setText(f"AN: {self.an_count}")
@@ -535,13 +450,6 @@ class Job6RunPage(QWidget):
         Receive pre-correction intensities from AnalysisWorker,
         apply Page 4 drift correction, then display corrected values.
         """
-        if "intensities" in results:
-            pre_corrected = results["intensities"]
-        elif "raw_adc" in results:
-            pre_corrected = results["raw_adc"]
-        else:
-            pre_corrected = results
-
         corrected = self._apply_drift_correction(results)
 
         self.an_count += 1
@@ -553,7 +461,11 @@ class Job6RunPage(QWidget):
         self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
 
-        self.status_label.setText(f"Burn {len(self.results)} complete. Drift correction applied.")
+        message = f"Burn {len(self.results)} complete. Drift correction applied."
+        overflows = results.get("overflows", [])
+        if overflows:
+            message += " Overflow detected: " + ", ".join(overflows)
+        self.status_label.setText(message)
         self.progress_bar.setValue(100)
 
     def _on_error(self, error_msg: str):

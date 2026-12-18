@@ -33,14 +33,8 @@ from core.analysis.analysis_worker import AnalysisWorker
 from ui.analysis.job_page_style import restyle_job_page
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
-from core.analysis.job_channels import (
-    CHANNEL_COLUMNS,
-    average,
-    channel_cells,
-    format_intensity,
-    job_channel_rows,
-    load_master_names,
-)
+from core.analysis.job_channels import job_channel_rows, load_master_names
+from ui.analysis.job_table import fill_intensity_table
 
 import csv
 
@@ -360,43 +354,7 @@ class Job5RunPage(QWidget):
     # =========================================================================
 
     def _update_table(self):
-        # Columns: AR-No., ITG, ELE, NAME, AVE, N=1, N=2, ...
-        lead = len(CHANNEL_COLUMNS)
-        num_burns = len(self.results)
-
-        self.table.setRowCount(len(self.channel_rows))
-        self.table.setColumnCount(lead + 1 + num_burns)
-
-        headers = list(CHANNEL_COLUMNS) + ["AVE"]
-        headers += [f"N={i + 1}" for i in range(num_burns)]
-        self.table.setHorizontalHeaderLabels(headers)
-
-        for col in range(len(headers)):
-            self.table.setColumnWidth(col, 90)
-
-        for row, channel in enumerate(self.channel_rows):
-            for col, text in enumerate(channel_cells(channel)):
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.table.setItem(row, col, item)
-
-            values = [burn.get(channel["result_key"]) for burn in self.results]
-            mean = average(values)
-
-            if mean is not None:
-                avg_item = QTableWidgetItem(format_intensity(mean))
-                avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, lead, avg_item)
-
-            for i, val in enumerate(values):
-                text = format_intensity(val)
-                if not text:
-                    continue
-                val_item = QTableWidgetItem(text)
-                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, lead + 1 + i, val_item)
-
-        self.table.resizeRowsToContents()
+        fill_intensity_table(self.table, self.channel_rows, self.results)
 
     def _update_footer_counts(self):
         self.an_label.setText(f"AN: {self.an_count}")

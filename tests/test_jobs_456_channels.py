@@ -81,10 +81,12 @@ class Job6Tests(Patched):
             {"channel_intensities": {"AR:1": 5.0, "AR:3": 2.0, "AR:4": 2.0}}
         ))
         page._update_table()
-        by_ar = {page.table.item(r, 0).text().split("|")[0].strip(): page.table.item(r, 1).text()
+        headers = [page.table.horizontalHeaderItem(c).text() for c in range(page.table.columnCount())]
+        self.assertEqual(headers, ["AR-No.", "ITG", "ELE", "NAME", "AVE", "N=1"])
+        by_ar = {page.table.item(r, 0).text(): page.table.item(r, 4).text()
                  for r in range(page.table.rowCount())}
-        self.assertEqual(by_ar["AR 3"], "4.00000")   # k = 2
-        self.assertEqual(by_ar["AR 4"], "2.00000")   # AR 4 has no drift row
+        self.assertEqual(by_ar["3"], "4.00000")   # k = 2
+        self.assertEqual(by_ar["4"], "2.00000")   # AR 4 has no drift row
 
 
 class Job5Tests(Patched):
