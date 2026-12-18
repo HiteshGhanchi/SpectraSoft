@@ -51,6 +51,13 @@ def make_page(sample="STD1", n=1):
 
 
 class Job7PageTests(unittest.TestCase):
+    def setUp(self):
+        # These tests use a stand-in group, not a database row; the real saving is
+        # covered in test_job_filing_persists.py.
+        patcher = patch("ui.analysis.analysis_run_job7.flag_modified")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_drift_is_applied_per_ar_so_same_name_channels_stay_apart(self):
         page = make_page()
 

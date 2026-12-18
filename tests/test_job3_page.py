@@ -52,6 +52,13 @@ def make_page(sample="A", n=1):
 
 
 class Job3PageTests(unittest.TestCase):
+    def setUp(self):
+        # These tests use a stand-in group, not a database row; the real saving is
+        # covered in test_job_filing_persists.py.
+        patcher = patch("ui.analysis.analysis_run_job3.flag_modified")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_sample_is_stored_automatically_after_the_nth_burn(self):
         page = make_page("A", n=2)
 

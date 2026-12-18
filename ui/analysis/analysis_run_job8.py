@@ -8,8 +8,8 @@ Workflow (manual 9.6):
    an Index).
 2. User presses Start once per burn; N burns are collected (N is set on this
    page, standing in for the manual's Mode O).
-3. The table shows only the elements that use this sample, as
-   Element | AVE | N=1 | N=2 | ...
+3. The table shows only the channels that use this sample, in the columns every
+   job uses: AR-No. | ITG | ELE | NAME | AVE | N=1 | N=2 | ...
 4. After the Nth burn "File Completed" is shown and the AVE values are filed
    into Page 4 by AR number:
    - If Page 4 H sample name matches current sample name -> H Target
@@ -37,9 +37,13 @@ from PyQt6.QtGui import QTextDocument, QPageLayout, QColor
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from core.analysis.channel_identity import (
-    channel_display_name,
-    normalized_channel_rows,
+from core.analysis.job_channels import (
+    CHANNEL_COLUMNS,
+    average,
+    channel_cells,
+    format_intensity,
+    job_channel_rows,
+    load_master_names,
 )
 from core.analysis.drift_service import (
     file_target_values_by_ar,
@@ -47,6 +51,7 @@ from core.analysis.drift_service import (
     target_fill_state,
 )
 from core.persistence.database import get_session
+from sqlalchemy.orm.attributes import flag_modified
 from core.persistence.models import AnalyticalGroup
 
 import csv
@@ -438,14 +443,9 @@ class Job8RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                for index, entry in enumerate(
-                    normalized_channel_rows(group.page_03_channel)
-                ):
-                    label = channel_display_name(entry, index)
-                    if label:
-                        self.channels.append(
-                            {"ar_no": int(entry["ar_no"]), "label": label}
-                        )
+                self.channels = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
 
         finally:
             session.close()
@@ -481,16 +481,17 @@ class Job8RunPage(QWidget):
     def _table_data(self, channels: list):
         """(headers, rows of text) for the given channels and the burns so far."""
         averages = self._calculate_averages()
-        headers = ["Element", "AVE"] + [f"N={i + 1}" for i in range(len(self.results))]
+        headers = (
+            list(CHANNEL_COLUMNS) + ["AVE"]
+            + [f"N={i + 1}" for i in range(len(self.results))]
+        )
+        lead = len(CHANNEL_COLUMNS)
         rows = []
         for channel in channels:
             ar_no = channel["ar_no"]
-            row = [
-                channel["label"],
-                f"{averages[ar_no]:.5f}" if ar_no in averages else "",
-            ]
+            row = channel_cells(channel) + [format_intensity(averages.get(ar_no))]
             for burn in self.results:
-                row.append(f"{float(burn[ar_no]):.5f}" if ar_no in burn else "")
+                row.append(format_intensity(burn.get(ar_no)))
             rows.append(row)
         return headers, rows
 
@@ -524,10 +525,10 @@ class Job8RunPage(QWidget):
             for col, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignCenter if col == 0
+                    Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
                     else Qt.AlignmentFlag.AlignRight
                 )
-                if col == 0:
+                if col < len(CHANNEL_COLUMNS):
                     state = target_fill_state(by_ar.get(channel["ar_no"], {}))
                     if state:
                         item.setForeground(QColor(FILL_COLORS[state]))
@@ -544,17 +545,9 @@ class Job8RunPage(QWidget):
 
         for channel in self.channels:
             ar_no = channel["ar_no"]
-            values = []
-
-            for burn in self.results:
-                if ar_no in burn:
-                    try:
-                        values.append(float(burn[ar_no]))
-                    except (TypeError, ValueError):
-                        pass
-
-            if values:
-                averages[ar_no] = sum(values) / len(values)
+            mean = average(burn.get(ar_no) for burn in self.results)
+            if mean is not None:
+                averages[ar_no] = mean
 
         return averages
 
@@ -823,6 +816,8 @@ class Job8RunPage(QWidget):
             updated = file_target_values_by_ar(rows, sample, averages)
 
             group.page_04_drift = page4
+            # The rows were changed in place, which SQLAlchemy cannot see by itself.
+            flag_modified(group, "page_04_drift")
             session.commit()
 
             return updated

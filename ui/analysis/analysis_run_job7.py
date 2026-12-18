@@ -34,6 +34,7 @@ from core.analysis.analysis_worker import AnalysisWorker
 from core.analysis.channel_identity import channel_keys, channel_labels
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
+from sqlalchemy.orm.attributes import flag_modified
 from core.persistence.models import AnalyticalGroup
 from core.persistence.working_curve_repository import list_standards, upsert_measurement
 from ui.analysis.job_page_style import restyle_job_page
@@ -717,6 +718,7 @@ class Job7RunPage(QWidget):
             data["measurements"] = measurements
 
             group.page_05_wc_measurements = data
+            flag_modified(group, "page_05_wc_measurements")
             session.commit()
 
             upsert_measurement(session, self.group_id, sample, by_name, burn_count)

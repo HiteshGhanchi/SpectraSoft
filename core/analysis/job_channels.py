@@ -80,7 +80,7 @@ def channel_cells(channel: dict) -> list[str]:
     """The four leading cells of a row: AR-No., ITG, ELE, NAME."""
     return [
         str(channel["ar_no"]),
-        str(channel["itg"]),
+        str(channel.get("itg", "")),
         str(channel.get("ele", "")),
         str(channel.get("name", "")),
     ]

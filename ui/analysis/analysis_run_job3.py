@@ -43,6 +43,7 @@ from core.analysis.drift_service import (
     rows_matching_sample,
 )
 from core.persistence.database import get_session
+from sqlalchemy.orm.attributes import flag_modified
 from core.persistence.models import AnalyticalGroup
 
 import csv
@@ -923,6 +924,8 @@ class Job3RecalPage(QWidget):
             summary = recalibrate_two_point(page4["rows"], self.sample_results)
 
             group.page_04_drift = page4
+            # The rows were changed in place, which SQLAlchemy cannot see by itself.
+            flag_modified(group, "page_04_drift")
             session.commit()
 
             return summary

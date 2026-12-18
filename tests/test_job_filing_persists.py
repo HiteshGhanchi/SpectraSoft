@@ -1,0 +1,66 @@
+"""Values a job files into the group must really reach the database.
+
+The Page 4 / Page 5 data is a JSON column that the jobs change in place;
+without flag_modified the commit silently saves nothing.
+"""
+
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtWidgets import QApplication
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from core.persistence.database import Base
+from core.persistence.models import AnalyticalGroup
+
+_APP = QApplication.instance() or QApplication([])
+
+ROWS = [
+    {"ar_no": "1", "name": "FE", "h_sample": "A", "l_sample": "B", "k_sample": "",
+     "h_target": "", "l_target": "", "k_target": "", "alpha": "", "beta": "", "k_coeff": ""},
+]
+
+
+class FilingPersistsTests(unittest.TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine)
+        with self.Session() as s:
+            s.add(AnalyticalGroup(id=1, name="g", page_04_drift={"rows": [dict(r) for r in ROWS]}))
+            s.commit()
+
+    def _page4_row(self):
+        with self.Session() as s:
+            return s.get(AnalyticalGroup, 1).page_04_drift["rows"][0]
+
+    def test_job8_filing_is_saved(self):
+        from ui.analysis.analysis_run_job8 import Job8RunPage
+
+        page = Job8RunPage.__new__(Job8RunPage)
+        page.group_id = 1
+        with patch("ui.analysis.analysis_run_job8.get_session", self.Session):
+            updated = page._file_targets_to_page4("A", {1: 12.5})
+
+        self.assertEqual(updated, 1)
+        self.assertEqual(self._page4_row()["h_target"], "12.50000")
+
+    def test_job8_filing_a_second_sample_keeps_the_first(self):
+        from ui.analysis.analysis_run_job8 import Job8RunPage
+
+        page = Job8RunPage.__new__(Job8RunPage)
+        page.group_id = 1
+        with patch("ui.analysis.analysis_run_job8.get_session", self.Session):
+            page._file_targets_to_page4("A", {1: 12.5})
+            page._file_targets_to_page4("B", {1: 3.0})
+
+        row = self._page4_row()
+        self.assertEqual((row["h_target"], row["l_target"]), ("12.50000", "3.00000"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,10 +26,10 @@ def page4_rows():
 def make_page(sample="A", rows=None, n=1):
     page = Job8RunPage.__new__(Job8RunPage)
     page.channels = [
-        {"ar_no": 1, "label": "FE"},
-        {"ar_no": 2, "label": "MN"},
-        {"ar_no": 3, "label": "MN"},
-        {"ar_no": 4, "label": "C"},
+        {"ar_no": 1, "itg": 1, "ele": "FE", "name": "FE", "label": "FE"},
+        {"ar_no": 2, "itg": 4, "ele": "MN1", "name": "MN", "label": "MN"},
+        {"ar_no": 3, "itg": 5, "ele": "MN2", "name": "MN", "label": "MN"},
+        {"ar_no": 4, "itg": 7, "ele": "C", "name": "C", "label": "C"},
     ]
     page.results = []
     page.table = QTableWidget()
@@ -55,7 +55,10 @@ class Job8PageTests(unittest.TestCase):
         page._update_table()
 
         self.assertEqual(page.table.rowCount(), 2)
-        self.assertEqual(page.table.item(0, 0).text(), "MN")
+        self.assertEqual([page.table.item(r, 0).text() for r in range(2)], ["2", "3"])
+        self.assertEqual(page.table.item(0, 1).text(), "4")
+        self.assertEqual(page.table.item(0, 2).text(), "MN1")
+        self.assertEqual(page.table.item(0, 3).text(), "MN")
 
     def test_burn_is_read_by_ar_number_so_shared_names_stay_apart(self):
         page = make_page("A")
@@ -68,8 +71,8 @@ class Job8PageTests(unittest.TestCase):
         page._update_table()
 
         self.assertEqual(burn, {1: 5.0, 2: 10.0, 3: 20.0, 4: 7.0})
-        self.assertEqual(page.table.item(0, 1).text(), "10.00000")
-        self.assertEqual(page.table.item(1, 1).text(), "20.00000")
+        self.assertEqual(page.table.item(0, 4).text(), "10.00000")
+        self.assertEqual(page.table.item(1, 4).text(), "20.00000")
 
     def test_burn_falls_back_to_names_without_channel_results(self):
         page = make_page("A")
@@ -146,8 +149,9 @@ class Job8PageTests(unittest.TestCase):
 
         headers, rows = page._table_data(page.channels)
 
-        self.assertEqual(headers, ["Element", "AVE", "N=1"])
-        self.assertEqual([r[0] for r in rows], ["FE", "MN", "MN", "C"])
+        self.assertEqual(headers, ["AR-No.", "ITG", "ELE", "NAME", "AVE", "N=1"])
+        self.assertEqual([r[0] for r in rows], ["1", "2", "3", "4"])
+        self.assertEqual([r[4] for r in rows], ["5.00000", "10.00000", "20.00000", "7.00000"])
 
 
 class Page4ButtonsTests(unittest.TestCase):
