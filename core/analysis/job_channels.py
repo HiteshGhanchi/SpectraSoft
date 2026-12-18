@@ -86,6 +86,28 @@ def channel_cells(channel: dict) -> list[str]:
     ]
 
 
+def burn_table_data(channels: list, burns: list):
+    """(headers, rows of text) for jobs whose burns are keyed by AR number.
+
+    Used by Jobs 2, 3 and 8: AR-No., ITG, ELE, NAME, AVE, N=1... A channel
+    without a reading stays blank and is left out of the average.
+    """
+    headers = (
+        list(CHANNEL_COLUMNS) + ["AVE"]
+        + [f"N={i + 1}" for i in range(len(burns))]
+    )
+    rows = []
+    for channel in channels:
+        ar_no = channel["ar_no"]
+        values = [burn.get(ar_no) for burn in burns]
+        rows.append(
+            channel_cells(channel)
+            + [format_intensity(average(values))]
+            + [format_intensity(value) for value in values]
+        )
+    return headers, rows
+
+
 def format_intensity(value) -> str:
     """Intensity text with the shared number of decimals; blank when missing."""
     if value is None:

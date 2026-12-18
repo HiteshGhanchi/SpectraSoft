@@ -40,8 +40,7 @@ from core.analysis.analysis_worker import AnalysisWorker
 from core.analysis.job_channels import (
     CHANNEL_COLUMNS,
     average,
-    channel_cells,
-    format_intensity,
+    burn_table_data,
     job_channel_rows,
     load_master_names,
 )
@@ -480,20 +479,7 @@ class Job8RunPage(QWidget):
 
     def _table_data(self, channels: list):
         """(headers, rows of text) for the given channels and the burns so far."""
-        averages = self._calculate_averages()
-        headers = (
-            list(CHANNEL_COLUMNS) + ["AVE"]
-            + [f"N={i + 1}" for i in range(len(self.results))]
-        )
-        lead = len(CHANNEL_COLUMNS)
-        rows = []
-        for channel in channels:
-            ar_no = channel["ar_no"]
-            row = channel_cells(channel) + [format_intensity(averages.get(ar_no))]
-            for burn in self.results:
-                row.append(format_intensity(burn.get(ar_no)))
-            rows.append(row)
-        return headers, rows
+        return burn_table_data(channels, self.results)
 
     def _update_table(self):
         if not self.channels:
