@@ -86,6 +86,25 @@ def channel_cells(channel: dict) -> list[str]:
     ]
 
 
+def display_channels(channels: list, display_names: Iterable[str]) -> list[dict]:
+    """The channel rows to show, in the Page 8 display order.
+
+    display_names is the ordered list of element names to show. A name that two
+    rows share (a channel skip) brings both rows, one after the other.
+    """
+    shown = []
+    seen = set()
+    for name in display_names:
+        folded = str(name).strip().upper()
+        for channel in channels:
+            if channel["ar_no"] in seen:
+                continue
+            if str(channel["label"]).strip().upper() == folded:
+                shown.append(channel)
+                seen.add(channel["ar_no"])
+    return shown
+
+
 def burn_table_data(channels: list, burns: list):
     """(headers, rows of text) for jobs whose burns are keyed by AR number.
 

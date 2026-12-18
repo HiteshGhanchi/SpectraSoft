@@ -46,3 +46,36 @@ def fill_intensity_table(table: QTableWidget, channel_rows: list, burns: list) -
                 table.setItem(row, col, _item(text, number_alignment))
 
     table.resizeRowsToContents()
+
+
+def fill_content_table(table, channels, burns, averages, format_value) -> None:
+    """Result table of Jobs X and Y: AR-No., ITG, ELE, NAME, AVE, N=1...
+
+    channels are the rows to show, already in display order. Burns and averages
+    are keyed by the content name (NAME, else ELE), so both rows of a channel skip
+    show the one merged content. format_value(name, value) gives the text with the
+    Page 8 decimals; a missing content stays blank.
+    """
+    lead = len(CHANNEL_COLUMNS)
+    headers = list(CHANNEL_COLUMNS) + ["AVE"]
+    headers += [f"N={i + 1}" for i in range(len(burns))]
+
+    table.clearContents()
+    table.setRowCount(len(channels))
+    table.setColumnCount(len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    for col in range(len(headers)):
+        table.setColumnWidth(col, 100)
+
+    number_alignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+    for row, channel in enumerate(channels):
+        name = channel["label"]
+        for col, text in enumerate(channel_cells(channel)):
+            table.setItem(row, col, _item(text, Qt.AlignmentFlag.AlignCenter))
+
+        values = [averages.get(name)] + [burn.get(name) for burn in burns]
+        for col, value in enumerate(values, start=lead):
+            text = "" if value is None else format_value(name, value)
+            table.setItem(row, col, _item(text, number_alignment))
+
+    table.resizeRowsToContents()

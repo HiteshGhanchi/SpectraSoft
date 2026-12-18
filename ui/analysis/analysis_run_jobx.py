@@ -14,7 +14,7 @@ Workflow:
       Page 7 master correction
       Page 9 purity calculation
 5. Page 8 display rules are used for order/formatting.
-6. Table shows Element | AVE | N=1 | N=2 | ...
+6. Table shows AR-No. | ITG | ELE | NAME | AVE | N=1 | N=2 | ...
 
 Important:
 - Job X displays final chemical content values.
@@ -34,7 +34,8 @@ from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
 from ui.analysis.job_page_style import restyle_job_page
-from core.analysis.channel_identity import channel_labels
+from core.analysis.job_channels import display_channels, job_channel_rows, load_master_names
+from ui.analysis.job_table import fill_content_table
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from core.persistence.models import (
@@ -367,6 +368,7 @@ class JobXRunPage(QWidget):
         Load element/display names from Page 3.
         """
         self.element_names = []
+        self.channel_rows = []
 
         session = get_session()
 
@@ -374,9 +376,11 @@ class JobXRunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and isinstance(group.page_03_channel, list):
-                # one row per element NAME: a channel skip (two AR rows with
-                # one name) gives a single result
-                for channel in channel_labels(group.page_03_channel):
+                self.channel_rows = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
+                # one content per element NAME (a channel skip gives one result)
+                for channel in self.channel_rows:
                     label = str(channel["label"]).strip()
                     if label and label not in self.element_names:
                         self.element_names.append(label)
@@ -558,51 +562,13 @@ class JobXRunPage(QWidget):
         num_burns = len(self.results)
         num_cols = 2 + num_burns
 
-        display_elements = self._display_element_names()
-
-        self.table.setRowCount(len(display_elements))
-        self.table.setColumnCount(num_cols)
-
-        headers = ["Element", "AVE"]
-
-        for i in range(num_burns):
-            headers.append(f"N={i + 1}")
-
-        self.table.setHorizontalHeaderLabels(headers)
-
-        self.table.setColumnWidth(0, 100)
-        self.table.setColumnWidth(1, 100)
-
-        for i in range(num_burns):
-            self.table.setColumnWidth(2 + i, 100)
-
-        averages = self._calculate_averages()
-
-        for row, elem in enumerate(display_elements):
-            elem_item = QTableWidgetItem(elem)
-            elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row, 0, elem_item)
-
-            if elem in averages:
-                avg_text = self._format_value_for_element(elem, averages[elem])
-            else:
-                avg_text = ""
-
-            avg_item = QTableWidgetItem(avg_text)
-            avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(row, 1, avg_item)
-
-            for burn_index, burn in enumerate(self.results):
-                if elem in burn:
-                    text = self._format_value_for_element(elem, burn[elem])
-                else:
-                    text = ""
-
-                val_item = QTableWidgetItem(text)
-                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                self.table.setItem(row, 2 + burn_index, val_item)
-
-        self.table.resizeRowsToContents()
+        fill_content_table(
+            self.table,
+            display_channels(self.channel_rows, self._display_element_names()),
+            self.results,
+            self._calculate_averages(),
+            self._format_value_for_element,
+        )
 
     def _calculate_averages(self) -> dict:
         averages = {}
