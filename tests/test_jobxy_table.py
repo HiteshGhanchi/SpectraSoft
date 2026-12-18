@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QApplication, QLabel, QTableWidget
 
 from core.analysis.job_channels import display_channels
 from ui.analysis.analysis_run_jobx import JobXRunPage
+from ui.analysis.analysis_run_joby import JobYRunPage
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -64,6 +65,9 @@ class JobXYTableTests(unittest.TestCase):
 
     def test_job_x_table(self):
         self.check(JobXRunPage, "_calculate_averages")
+
+    def test_job_y_table(self):
+        self.check(JobYRunPage, "_calculate_special_averages")
 
     def test_page_8_order_decides_the_rows(self):
         page = make(JobXRunPage, ["C", "FE"])
