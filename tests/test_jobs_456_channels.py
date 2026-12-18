@@ -62,6 +62,10 @@ class Patched(unittest.TestCase):
             patch.object(c, "_load_group_data_for_correction", lambda self: GROUP_DATA, create=True)
             for c in (analysis_run_job4.Job4RunPage, analysis_run_job5.Job5RunPage,
                       analysis_run_job6.Job6RunPage)
+        ] + [
+            # A stand-in group, not a database row; real saving is covered in
+            # test_job_filing_persists.py.
+            patch("ui.analysis.analysis_run_job4.flag_modified"),
         ]
         for patcher in self.patchers:
             patcher.start()
@@ -106,6 +110,25 @@ class Job4Tests(Patched):
             {"channel_intensities": {"AR:1": 5.0, "AR:3": 0.25, "AR:4": 0.25}}
         )
         self.assertEqual(out["MN"], 0.5)  # drift k=2 then low curve, content <= POINT
+
+    def test_table_has_one_row_per_ar_and_a_skip_pair_shares_one_content(self):
+        page = self.make()
+        page.results = [{"FE": 3.0, "MN": 0.5}]
+        page._update_table()
+
+        t = page.table
+        headers = [t.horizontalHeaderItem(c).text() for c in range(t.columnCount())]
+        self.assertEqual(headers, ["AR-No.", "ITG", "ELE", "NAME", "AVE", "N=1"])
+        self.assertEqual([t.item(r, 0).text() for r in range(t.rowCount())], ["1", "3", "4"])
+        self.assertEqual([t.item(r, 4).text() for r in range(3)], ["3.00000", "0.50000", "0.50000"])
+
+    def test_missing_content_stays_blank_not_zero(self):
+        page = self.make()
+        page.results = [{"MN": 0.5}]
+        page._update_table()
+
+        self.assertIsNone(page.table.item(0, 4))
+        self.assertIsNone(page.table.item(0, 5))
 
     def file(self, c0):
         page = self.make()

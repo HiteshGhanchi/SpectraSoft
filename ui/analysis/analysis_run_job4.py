@@ -12,7 +12,9 @@ Workflow:
       Page 5 working curve
       Page 6 matrix correction
    but does NOT apply Page 7 master correction.
-5. Table shows Element | AVE | N=1 | N=2 | ...
+5. Table shows AR-No. | ITG | ELE | NAME | AVE | N=1 | N=2 | ... one row per
+   Page 3 row. A content belongs to a NAME, so the two rows of a channel skip
+   show the one merged content (manual 5.8).
 6. User presses Cal / File.
 7. Job 4 updates Page 7 AC / MC for rows whose SPL matches selected sample.
 
@@ -38,9 +40,15 @@ from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
 from ui.analysis.job_page_style import restyle_job_page
-from core.analysis.channel_identity import channel_labels
+from core.analysis.job_channels import (
+    CHANNEL_COLUMNS,
+    burn_table_data,
+    job_channel_rows,
+    load_master_names,
+)
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
+from sqlalchemy.orm.attributes import flag_modified
 from core.persistence.models import AnalyticalGroup
 from core.persistence.matrix_correction_repository import (
     get_active_matrix_correction_dicts,
@@ -68,6 +76,7 @@ class Job4RunPage(QWidget):
         self.results = []
 
         self.element_names = []
+        self.channel_rows = []
         self.sample_names = []
 
         self.an_count = 0
@@ -345,6 +354,7 @@ class Job4RunPage(QWidget):
 
     def _load_elements(self):
         self.element_names = []
+        self.channel_rows = []
 
         session = get_session()
 
@@ -352,8 +362,11 @@ class Job4RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and isinstance(group.page_03_channel, list):
-                # one row per element NAME (a channel skip gives one result)
-                for channel in channel_labels(group.page_03_channel):
+                self.channel_rows = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
+                # one content per element NAME (a channel skip gives one result)
+                for channel in self.channel_rows:
                     label = str(channel["label"]).strip()
                     if label and label not in self.element_names:
                         self.element_names.append(label)
@@ -450,50 +463,37 @@ class Job4RunPage(QWidget):
             )
             return
 
-        num_burns = len(self.results)
-        num_cols = 2 + num_burns
+        headers, rows = burn_table_data(self.channel_rows, self._burns_by_ar())
 
-        self.table.setRowCount(len(self.element_names))
-        self.table.setColumnCount(num_cols)
-
-        headers = ["Element", "AVE"]
-
-        for i in range(num_burns):
-            headers.append(f"N={i + 1}")
-
+        self.table.setRowCount(len(rows))
+        self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
+        for col in range(len(headers)):
+            self.table.setColumnWidth(col, 90)
 
-        self.table.setColumnWidth(0, 90)
-        self.table.setColumnWidth(1, 90)
-
-        for i in range(num_burns):
-            self.table.setColumnWidth(2 + i, 90)
-
-        averages = self._calculate_averages()
-
-        for row, elem in enumerate(self.element_names):
-            elem_item = QTableWidgetItem(elem)
-            elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row, 0, elem_item)
-
-            if elem in averages:
-                avg_item = QTableWidgetItem(f"{averages[elem]:.5f}")
-                avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 1, avg_item)
-
-            for burn_index, burn in enumerate(self.results):
-                val = burn.get(elem, 0.0)
-
-                try:
-                    val_float = float(val)
-                except (TypeError, ValueError):
-                    val_float = 0.0
-
-                val_item = QTableWidgetItem(f"{val_float:.5f}")
-                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 2 + burn_index, val_item)
+        for row_index, cells in enumerate(rows):
+            for col, text in enumerate(cells):
+                if not text:
+                    continue
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
+                    else Qt.AlignmentFlag.AlignRight
+                )
+                self.table.setItem(row_index, col, item)
 
         self.table.resizeRowsToContents()
+
+    def _burns_by_ar(self) -> list:
+        """Each burn as {AR number: content}; a channel skip pair shares one value."""
+        return [
+            {
+                channel["ar_no"]: burn[channel["label"]]
+                for channel in self.channel_rows
+                if channel["label"] in burn
+            }
+            for burn in self.results
+        ]
 
     def _calculate_averages(self) -> dict:
         averages = {}
@@ -601,13 +601,6 @@ class Job4RunPage(QWidget):
         Receive pre-correction intensities, convert to pre-master content,
         then store one burn result.
         """
-        if "intensities" in results:
-            pre_corrected = results["intensities"]
-        elif "raw_adc" in results:
-            pre_corrected = results["raw_adc"]
-        else:
-            pre_corrected = results
-
         content_before_master = self._apply_pre_master_corrections(results)
 
         self.an_count += 1
@@ -797,6 +790,8 @@ class Job4RunPage(QWidget):
             group.page_07_master = {
                 "rows": rows
             }
+            # The rows were changed in place, which SQLAlchemy cannot see by itself.
+            flag_modified(group, "page_07_master")
             session.commit()
 
             return updated, skipped

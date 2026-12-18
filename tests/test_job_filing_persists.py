@@ -91,5 +91,29 @@ class Job7FilingPersistsTests(unittest.TestCase):
         self.assertEqual(measurements[1]["channel_intensities"], {"AR:1": 7.0})
 
 
+class Job4FilingPersistsTests(unittest.TestCase):
+    def test_job4_master_correction_is_saved(self):
+        from ui.analysis.analysis_run_job4 import Job4RunPage
+
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        Session = sessionmaker(bind=engine)
+        row = {"ar_no": "4", "name": "MN", "spl": "M1", "target": "0.5",
+               "d1": "0.01", "d2": "0.2", "ac": "0.00000", "mc": "1.0000"}
+        with Session() as s:
+            s.add(AnalyticalGroup(id=1, name="g", page_07_master={"rows": [row]}))
+            s.commit()
+
+        page = Job4RunPage.__new__(Job4RunPage)
+        page.group_id = 1
+        with patch("ui.analysis.analysis_run_job4.get_session", Session):
+            updated, _ = page._file_master_correction("M1", {"MN": 0.6})
+
+        with Session() as s:
+            saved = s.get(AnalyticalGroup, 1).page_07_master["rows"][0]
+        self.assertEqual(updated, 1)
+        self.assertEqual((saved["ac"], saved["mc"]), ("-0.10000", "0.8333"))
+
+
 if __name__ == "__main__":
     unittest.main()
