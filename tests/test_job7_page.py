@@ -28,8 +28,10 @@ def make_page(sample="STD1", n=1):
     page = Job7RunPage.__new__(Job7RunPage)
     page.group_id = 1
     page.channels = [
-        {"ar_no": 1, "label": "Fe"}, {"ar_no": 2, "label": "Mn"},
-        {"ar_no": 3, "label": "Mn"}, {"ar_no": 4, "label": "C"},
+        {"ar_no": 1, "itg": 1, "ele": "Fe", "name": "Fe", "label": "Fe"},
+        {"ar_no": 2, "itg": 4, "ele": "Mn1", "name": "Mn", "label": "Mn"},
+        {"ar_no": 3, "itg": 5, "ele": "Mn2", "name": "Mn", "label": "Mn"},
+        {"ar_no": 4, "itg": 7, "ele": "C", "name": "C", "label": "C"},
     ]
     page.results = []
     page._filed = False
@@ -92,9 +94,9 @@ class Job7PageTests(unittest.TestCase):
         page._update_table()
 
         self.assertEqual(page.table.rowCount(), 4)
-        self.assertEqual(page.table.item(1, 1).text(), "8.00000")
-        self.assertEqual(page.table.item(2, 1).text(), "12.00000")
-        self.assertIsNone(page.table.item(0, 1))
+        self.assertEqual(page.table.item(1, 4).text(), "8.00000")
+        self.assertEqual(page.table.item(2, 4).text(), "12.00000")
+        self.assertIsNone(page.table.item(0, 4))
 
     def test_record_keeps_every_ar_and_a_unique_key_for_each_channel(self):
         page = make_page()

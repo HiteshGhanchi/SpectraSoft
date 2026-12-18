@@ -62,5 +62,34 @@ class FilingPersistsTests(unittest.TestCase):
         self.assertEqual((row["h_target"], row["l_target"]), ("12.50000", "3.00000"))
 
 
+class Job7FilingPersistsTests(unittest.TestCase):
+    def test_job7_keeps_every_standard_filed_one_after_another(self):
+        from core.persistence.working_curve_repository import upsert_standard
+        from ui.analysis.analysis_run_job7 import Job7RunPage
+
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        Session = sessionmaker(bind=engine)
+        with Session() as s:
+            s.add(AnalyticalGroup(id=1, name="g"))
+            s.commit()
+            upsert_standard(s, 1, "S1", {})
+            upsert_standard(s, 1, "S2", {})
+
+        page = Job7RunPage.__new__(Job7RunPage)
+        page.group_id = 1
+        page._keys = {1: "FE"}
+        page.index_edit = Mock()
+        page.index_edit.text.return_value = ""
+        with patch("ui.analysis.analysis_run_job7.get_session", Session):
+            page._save_standard_measurement("S1", {1: 5.0}, 2)
+            page._save_standard_measurement("S2", {1: 7.0}, 2)
+
+        with Session() as s:
+            measurements = s.get(AnalyticalGroup, 1).page_05_wc_measurements["measurements"]
+        self.assertEqual([m["sample"] for m in measurements], ["S1", "S2"])
+        self.assertEqual(measurements[1]["channel_intensities"], {"AR:1": 7.0})
+
+
 if __name__ == "__main__":
     unittest.main()

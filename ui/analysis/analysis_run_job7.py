@@ -8,7 +8,7 @@ Workflow:
 2. User presses Start one or more times to collect N burns.
 3. AnalysisWorker returns pre-correction intensities.
 4. CorrectionEngine applies Page 4 drift correction.
-5. Table shows Element | AVE | N=1 | N=2 | ...
+5. Table shows AR-No. | ITG | ELE | NAME | AVE | N=1 | N=2 | ...
 6. User presses Store Standard.
 7. The AVE drift-corrected intensities are saved into:
        AnalyticalGroup.page_05_wc_measurements
@@ -31,7 +31,14 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from core.analysis.channel_identity import channel_keys, channel_labels
+from core.analysis.channel_identity import channel_keys
+from core.analysis.job_channels import (
+    CHANNEL_COLUMNS,
+    average,
+    burn_table_data,
+    job_channel_rows,
+    load_master_names,
+)
 from core.analysis.correction_engine import CorrectionEngine
 from core.persistence.database import get_session
 from sqlalchemy.orm.attributes import flag_modified
@@ -385,7 +392,9 @@ class Job7RunPage(QWidget):
             group = session.get(AnalyticalGroup, self.group_id)
 
             if group and group.page_03_channel:
-                self.channels = channel_labels(group.page_03_channel)
+                self.channels = job_channel_rows(
+                    group.page_03_channel, load_master_names(session)
+                )
                 self._keys = {
                     c["ar_no"]: c["key"] for c in channel_keys(group.page_03_channel)
                 }
@@ -424,32 +433,24 @@ class Job7RunPage(QWidget):
             )
             return
 
-        num_burns = len(self.results)
-        self.table.setRowCount(len(self.channels))
-        self.table.setColumnCount(2 + num_burns)
+        headers, rows = burn_table_data(self.channels, self.results)
 
-        headers = ["Element", "AVE"] + [f"N={i + 1}" for i in range(num_burns)]
+        self.table.setRowCount(len(rows))
+        self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
+        for col in range(len(headers)):
+            self.table.setColumnWidth(col, 90)
 
-        averages = self._calculate_averages()
-
-        for row, channel in enumerate(self.channels):
-            ar_no = channel["ar_no"]
-            elem_item = QTableWidgetItem(channel["label"])
-            elem_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row, 0, elem_item)
-
-            if ar_no in averages:
-                avg_item = QTableWidgetItem(f"{averages[ar_no]:.5f}")
-                avg_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 1, avg_item)
-
-            for burn_index, burn in enumerate(self.results):
-                if ar_no not in burn:
+        for row_index, cells in enumerate(rows):
+            for col, text in enumerate(cells):
+                if not text:
                     continue
-                val_item = QTableWidgetItem(f"{float(burn[ar_no]):.5f}")
-                val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-                self.table.setItem(row, 2 + burn_index, val_item)
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
+                    else Qt.AlignmentFlag.AlignRight
+                )
+                self.table.setItem(row_index, col, item)
 
         self.table.resizeRowsToContents()
 
@@ -459,17 +460,9 @@ class Job7RunPage(QWidget):
 
         for channel in self.channels:
             ar_no = channel["ar_no"]
-            values = []
-
-            for burn in self.results:
-                if ar_no in burn:
-                    try:
-                        values.append(float(burn[ar_no]))
-                    except (TypeError, ValueError):
-                        pass
-
-            if values:
-                averages[ar_no] = sum(values) / len(values)
+            mean = average(burn.get(ar_no) for burn in self.results)
+            if mean is not None:
+                averages[ar_no] = mean
 
         return averages
 
