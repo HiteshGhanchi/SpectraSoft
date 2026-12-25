@@ -1,49 +1,30 @@
 """
-SpectraSoft — Chemical Standards Page
+SpectraSoft — Chemical Standards Page (manual 7.1)
 
-This page stores certified/lab chemical values for working curve standards.
+Registers the certified chemical contents of the working-curve standards. The
+Regression page pairs them, by sample name, with the intensities of Job 7.
 
-These values are used by the Regression Calculation module together with
-Job 7 measured drift-corrected intensities.
+Table: one row per Page 3 channel (AR-No. | ITG | ELE | NAME, as in every job)
+and one column per standard, in the order they were registered. The first row
+holds the sample names.
 
-Rows:
-- Standard sample names
+Rules:
+- Sample names are uppercase, unique and at most 10 characters.
+- A blank content is not used by Regression; 0 is a real content.
+- A content may exceed 100 only as a "100% corrected content" (manual 5.1 step 13), so
+  the page asks before saving it.
+- Name, contents and Job 7 intensities are one record (manual 7.1 Note 3): a
+  rename keeps the intensities, a delete removes them.
+- Two channels with one NAME (channel skip) measure one content: typing the
+  first fills the second, which can still be changed.
 
-Columns:
-- Active Page 3 elements
-
-Saved to:
+Saved to the working_standards tables, and as JSON (in registration order) to
     AnalyticalGroup.page_05_chemical_standards
-
-Saved JSON example:
-{
-    "standards": [
-        {
-            "sample": "STD_01",
-            "values": {
-                "C": 0.12000,
-                "SI": 0.25000,
-                "MN": 0.70000
-            }
-        },
-        {
-            "sample": "STD_02",
-            "values": {
-                "C": 0.35000,
-                "SI": 0.60000,
-                "MN": 1.20000
-            }
-        }
-    ]
-}
-
-Notes:
-- Sample names are stored uppercase.
-- Blank chemical values are allowed and ignored by Regression.
-- Regression uses only standards where both:
-    1. Job 7 intensity exists
-    2. Certified chemical value exists
 """
+
+import csv
+import math
+from decimal import Decimal
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -52,13 +33,35 @@ from PyQt6.QtWidgets import (
     QFileDialog
 )
 from PyQt6.QtCore import Qt
+from sqlalchemy.exc import SQLAlchemyError
 
 from core.analysis.channel_identity import channel_keys
+from core.analysis.job_channels import (
+    CHANNEL_COLUMNS,
+    channel_cells,
+    job_channel_rows,
+    load_master_names,
+)
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.persistence.working_curve_repository import list_standards, sync_standards
 
-import csv
+MAX_NAME_LENGTH = 10
+
+
+def content_text(value) -> str:
+    """At least 5 decimals, and more when needed so that nothing is rounded."""
+    number = float(value)
+    text = f"{number:.5f}"
+    return text if float(text) == number else format(Decimal(repr(number)), "f")
+
+
+def parse_content(text: str) -> float:
+    """A certified content in percent; ValueError when it cannot be one."""
+    number = float(text)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(text)
+    return number
 
 
 class ChemicalStandardsPage(QWidget):
@@ -69,7 +72,12 @@ class ChemicalStandardsPage(QWidget):
     It does not operate hardware.
     """
 
-    COL_SAMPLE = 0
+    NAME_ROW = 0
+
+    # Data kept in the items of the table.
+    REGISTERED_ROLE = Qt.ItemDataRole.UserRole        # name row: name in the database
+    HIDDEN_ROLE = Qt.ItemDataRole.UserRole + 1        # name row: contents without a row
+    LAST_ROLE = Qt.ItemDataRole.UserRole + 2          # content: text before the edit
 
     def __init__(self, main_window, group_id: int, group_name: str):
         super().__init__()
@@ -78,7 +86,7 @@ class ChemicalStandardsPage(QWidget):
         self.group_id = group_id
         self.group_name = group_name
 
-        self.element_names = []
+        self.channels = []
         self._updating_table = False
 
         self.setAutoFillBackground(True)
@@ -86,7 +94,7 @@ class ChemicalStandardsPage(QWidget):
         p.setColor(self.backgroundRole(), Qt.GlobalColor.lightGray)
         self.setPalette(p)
 
-        self._load_elements()
+        self._load_channels()
         self._build_ui()
         self._load()
 
@@ -140,10 +148,10 @@ class ChemicalStandardsPage(QWidget):
 
         # ── Info Label ───────────────────────────────────────────────────
         self.info_label = QLabel(
-            "Enter certified chemical percentages for each standard sample. "
-            "Sample names are stored in uppercase. Blank values are allowed."
+            "One column per standard sample: type its name (up to 10 characters) in the "
+            "first row and its certified contents (%) below. Leave a content blank if it "
+            "is not certified."
         )
-        self.info_label.setFixedHeight(38)
         self.info_label.setWordWrap(True)
         self.info_label.setStyleSheet(
             "QLabel{"
@@ -157,11 +165,7 @@ class ChemicalStandardsPage(QWidget):
         outer_layout.addWidget(self.info_label)
 
         # ── Table ────────────────────────────────────────────────────────
-        self.table = QTableWidget()
-        self.table.setColumnCount(1 + len(self.element_names))
-        self.table.setHorizontalHeaderLabels(["Sample"] + self.element_names)
-
-        self.table.setStyleSheet(
+        table_style = (
             "QTableWidget{"
             "background:white;"
             "color:black;"
@@ -188,32 +192,54 @@ class ChemicalStandardsPage(QWidget):
             "}"
         )
 
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        rows = 1 + len(self.channels)
+
+        # The channel columns stay in place while the standards scroll sideways.
+        self.channel_table = QTableWidget(rows, len(CHANNEL_COLUMNS))
+        self.channel_table.setHorizontalHeaderLabels(CHANNEL_COLUMNS)
+        self.channel_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.channel_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.channel_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.channel_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        self.table = QTableWidget(rows, 0)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked |
             QAbstractItemView.EditTrigger.SelectedClicked |
+            QAbstractItemView.EditTrigger.AnyKeyPressed |
             QAbstractItemView.EditTrigger.EditKeyPressed
         )
-        self.table.verticalHeader().setDefaultSectionSize(27)
 
-        header = self.table.horizontalHeader()
-        header.setSectionsClickable(False)
-        header.setHighlightSections(False)
-        header.setStretchLastSection(True)
+        for table in (self.channel_table, self.table):
+            table.setStyleSheet(table_style)
+            table.verticalHeader().setVisible(False)
+            table.verticalHeader().setDefaultSectionSize(27)
+            table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+            table.horizontalHeader().setSectionsClickable(False)
+            table.horizontalHeader().setHighlightSections(False)
+            table.horizontalHeader().setFixedHeight(28)
+            table.horizontalHeader().setDefaultSectionSize(110)
+            # Both always reserve the scroll bar, so the rows stay level.
+            table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
 
-        self.table.setColumnWidth(self.COL_SAMPLE, 140)
+        self._fill_channel_table()
 
-        for col in range(1, self.table.columnCount()):
-            self.table.setColumnWidth(col, 90)
-
-        for col in range(self.table.columnCount()):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-
+        self.table.verticalScrollBar().valueChanged.connect(
+            self.channel_table.verticalScrollBar().setValue
+        )
+        self.channel_table.verticalScrollBar().valueChanged.connect(
+            self.table.verticalScrollBar().setValue
+        )
         self.table.itemChanged.connect(self._on_item_changed)
 
-        outer_layout.addWidget(self.table, stretch=1)
+        tables = QHBoxLayout()
+        tables.setSpacing(0)
+        tables.addWidget(self.channel_table)
+        tables.addWidget(self.table, stretch=1)
+        outer_layout.addLayout(tables, stretch=1)
 
         # ── Control Buttons ──────────────────────────────────────────────
         ctrl_layout = QHBoxLayout()
@@ -297,95 +323,146 @@ class ChemicalStandardsPage(QWidget):
         )
 
     # =========================================================================
-    # Page 3 Elements
+    # Page 3 Channels
     # =========================================================================
 
-    def _load_elements(self):
-        """
-        Load active element/display names from Page 3.
+    def _load_channels(self):
+        """The Page 3 channels, each with the key its content is filed under.
 
-        One entry per channel (AR number). A NAME shared by two channels (channel
-        skip) is shown as NAME#AR so each row keeps its own contents and curve.
+        The key is the NAME, or NAME#AR when a channel skip shares the NAME.
         """
-        self.element_names = []
-
         session = get_session()
-
         try:
             group = session.get(AnalyticalGroup, self.group_id)
-
-            if group and group.page_03_channel:
-                self.element_names = [
-                    channel["key"] for channel in channel_keys(group.page_03_channel)
-                ]
-
+            page3 = (group.page_03_channel if group else None) or []
+            keys = {c["ar_no"]: c["key"].strip().upper() for c in channel_keys(page3)}
+            self.channels = [
+                {**channel, "key": keys[channel["ar_no"]]}
+                for channel in job_channel_rows(page3, load_master_names(session))
+            ]
         finally:
             session.close()
+
+    def _fill_channel_table(self):
+        name_cell = QTableWidgetItem("Sample Name")
+        name_cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.channel_table.setItem(self.NAME_ROW, 0, name_cell)
+        self.channel_table.setSpan(self.NAME_ROW, 0, 1, len(CHANNEL_COLUMNS))
+
+        for row, channel in enumerate(self.channels, start=1):
+            for col, text in enumerate(channel_cells(channel)):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.channel_table.setItem(row, col, item)
+
+        for col in range(len(CHANNEL_COLUMNS)):
+            self.channel_table.setColumnWidth(col, 70)
+        self.channel_table.setFixedWidth(
+            70 * len(CHANNEL_COLUMNS) + 2 * self.channel_table.frameWidth() + 2
+        )
 
     # =========================================================================
     # Table Helpers
     # =========================================================================
 
     def _on_item_changed(self, item: QTableWidgetItem):
-        """
-        Force sample names to uppercase.
-        """
         if self._updating_table:
             return
 
-        if item.column() != self.COL_SAMPLE:
-            return
-
-        current = item.text()
-        upper = current.upper()
-
-        if current != upper:
-            self._updating_table = True
-            item.setText(upper)
+        self._updating_table = True
+        try:
+            if item.row() == self.NAME_ROW:
+                item.setText(item.text().strip().upper())
+            else:
+                self._fill_same_name_rows(item)
+        finally:
             self._updating_table = False
 
-    def _add_empty_row(self, sample: str = "", values: dict = None):
-        values = values or {}
+    def _fill_same_name_rows(self, item: QTableWidgetItem):
+        """A sample has one content per element, so rows sharing a NAME go together.
 
-        row = self.table.rowCount()
-        self.table.insertRow(row)
+        A blank row is filled, and a later row follows while it still holds the
+        same text. Changing the later row alone keeps the two different.
+        """
+        text = item.text().strip()
+        last = item.data(self.LAST_ROLE) or ""
+        item.setData(self.LAST_ROLE, text)
+        label = self.channels[item.row() - 1]["label"].strip().upper()
 
-        sample_item = QTableWidgetItem(str(sample or "").upper())
-        sample_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        sample_item.setFlags(
-            Qt.ItemFlag.ItemIsSelectable |
-            Qt.ItemFlag.ItemIsEnabled |
-            Qt.ItemFlag.ItemIsEditable
-        )
-        self.table.setItem(row, self.COL_SAMPLE, sample_item)
+        for row, channel in enumerate(self.channels, start=1):
+            if row == item.row() or channel["label"].strip().upper() != label:
+                continue
+            other = self.table.item(row, item.column())
+            current = other.text().strip()
+            if current == "" or (row > item.row() and current == last):
+                other.setText(text)
+                other.setData(self.LAST_ROLE, text)
 
-        for idx, elem in enumerate(self.element_names, start=1):
-            value = values.get(elem, "")
+    def _add_standard(self, sample: str = "", values: dict = None, registered: str = ""):
+        """Add a column. values are keyed by the content key in any letter case."""
+        values = {str(k).strip().upper(): v for k, v in (values or {}).items()}
+        shown = {channel["key"] for channel in self.channels}
 
-            if value == "" or value is None:
-                text = ""
-            else:
-                try:
-                    text = f"{float(value):.5f}"
-                except (TypeError, ValueError):
-                    text = ""
+        col = self.table.columnCount()
+        self._updating_table = True
+        try:
+            self.table.insertColumn(col)
 
-            item = QTableWidgetItem(text)
-            item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            item.setFlags(
-                Qt.ItemFlag.ItemIsSelectable |
-                Qt.ItemFlag.ItemIsEnabled |
-                Qt.ItemFlag.ItemIsEditable
+            name_item = QTableWidgetItem(str(sample or "").strip().upper())
+            name_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            font = name_item.font()
+            font.setBold(True)
+            name_item.setFont(font)
+            name_item.setData(self.REGISTERED_ROLE, registered)
+            # Contents of channels that Page 3 no longer has: kept, not deleted.
+            name_item.setData(
+                self.HIDDEN_ROLE, {k: v for k, v in values.items() if k not in shown}
             )
-            self.table.setItem(row, idx, item)
+            self.table.setItem(self.NAME_ROW, col, name_item)
+
+            for row, channel in enumerate(self.channels, start=1):
+                item = QTableWidgetItem()
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                )
+                self.table.setItem(row, col, item)
+                self._set_content(row, col, values.get(channel["key"]))
+        finally:
+            self._updating_table = False
+        self._number_columns()
+
+    def _set_content(self, row: int, col: int, value):
+        """Write a stored or imported content without filling the paired row."""
+        try:
+            text = "" if value is None else content_text(value)
+        except (TypeError, ValueError):
+            text = ""
+        item = self.table.item(row, col)
+        updating, self._updating_table = self._updating_table, True
+        try:
+            item.setText(text)
+            item.setData(self.LAST_ROLE, text)
+        finally:
+            self._updating_table = updating
+
+    def _number_columns(self):
+        self.table.setHorizontalHeaderLabels(
+            [str(col + 1) for col in range(self.table.columnCount())]
+        )
 
     def _cell_text(self, row: int, col: int) -> str:
         item = self.table.item(row, col)
+        return item.text().strip() if item else ""
 
-        if not item:
-            return ""
+    def _registered_name(self, col: int) -> str:
+        return self.table.item(self.NAME_ROW, col).data(self.REGISTERED_ROLE) or ""
 
-        return item.text().strip()
+    def _column_is_blank(self, col: int) -> bool:
+        return not any(self._cell_text(row, col) for row in range(self.table.rowCount()))
+
+    def _row_text(self, row: int) -> str:
+        channel = self.channels[row - 1]
+        return f"{channel['label']} (AR {channel['ar_no']})"
 
     # =========================================================================
     # Data Operations
@@ -393,172 +470,205 @@ class ChemicalStandardsPage(QWidget):
 
     def _load(self):
         session = get_session()
-
         try:
-            normalized = list_standards(session, self.group_id)
-            standards = [
-                {
-                    "sample": standard.sample_name,
-                    "values": {
-                        value.element_key: value.known_value
-                        for value in standard.values
-                    },
-                }
-                for standard in normalized
-            ]
-            if not standards:
-                group = session.get(AnalyticalGroup, self.group_id)
-                data = group.page_05_chemical_standards if group else {}
-                standards = data.get("standards", []) if isinstance(data, dict) else []
+            group = session.get(AnalyticalGroup, self.group_id)
+            data = group.page_05_chemical_standards if group else {}
+            saved = data.get("standards", []) if isinstance(data, dict) else []
+            saved = saved if isinstance(saved, list) else []
 
+            standards = {
+                standard.sample_name: {
+                    value.element_key: value.known_value for value in standard.values
+                }
+                for standard in list_standards(session, self.group_id)
+            }
+            registered = set(standards)
+            if not standards:
+                standards = {
+                    str(entry.get("sample", "")).strip().upper(): entry.get("values") or {}
+                    for entry in saved
+                }
         finally:
             session.close()
 
-        self._updating_table = True
-        self.table.setRowCount(0)
+        # The JSON list keeps the order in which the standards were registered.
+        order = [str(entry.get("sample", "")).strip().upper() for entry in saved]
+        names = [name for name in dict.fromkeys(order) if name in standards]
+        names += [name for name in standards if name not in names]
 
-        for entry in standards:
-            sample = str(entry.get("sample", "")).strip().upper()
-            values = entry.get("values", {})
+        self.table.setColumnCount(0)
+        for name in names:
+            if name:
+                self._add_standard(
+                    name, standards[name], name if name in registered else ""
+                )
 
-            if not isinstance(values, dict):
-                values = {}
+        if self.table.columnCount() == 0:
+            self._add_standard()
 
-            if sample:
-                self._add_empty_row(sample, values)
-
-        self._updating_table = False
-
-        if self.table.rowCount() == 0:
-            self._add_empty_row()
-
-    def _collect(self) -> dict:
-        standards = []
-
-        for row in range(self.table.rowCount()):
-            sample = self._cell_text(row, self.COL_SAMPLE).upper()
-
-            if not sample:
-                continue
-
-            values = {}
-
-            for col, elem in enumerate(self.element_names, start=1):
-                text = self._cell_text(row, col)
-
-                if text == "":
-                    continue
-
-                try:
-                    values[elem] = float(text)
-                except ValueError:
-                    raise ValueError(
-                        f"Invalid numeric value for sample '{sample}', element '{elem}': {text}"
-                    )
-
-            standards.append({
-                "sample": sample,
-                "values": values,
-            })
-
-        return {
-            "standards": standards
-        }
-
-    def _validate(self) -> bool:
+    def _problem(self):
+        """(title, text) of the first entry that cannot be saved, or None."""
         seen = set()
+        for col in range(self.table.columnCount()):
+            sample = self._cell_text(self.NAME_ROW, col).upper()
+            registered = self._registered_name(col)
 
-        for row in range(self.table.rowCount()):
-            sample = self._cell_text(row, self.COL_SAMPLE).upper()
-
-            # Completely blank rows are allowed.
             if not sample:
-                continue
-
+                if registered:
+                    return (
+                        "Sample Name Missing",
+                        f"Standard '{registered}' (No. {col + 1}) has no name any more.\n"
+                        "Enter a name, or use Delete Selected to remove it.",
+                    )
+                if self._column_is_blank(col):
+                    continue
+                return (
+                    "Sample Name Missing",
+                    f"Column No. {col + 1} has contents but no sample name.",
+                )
+            if len(sample) > MAX_NAME_LENGTH and sample != registered:
+                return (
+                    "Sample Name Too Long",
+                    f"'{sample}' has {len(sample)} characters. "
+                    f"The limit is {MAX_NAME_LENGTH}.",
+                )
             if sample in seen:
-                self._show_msg(
+                return (
                     "Duplicate Sample",
                     f"Sample '{sample}' is entered more than once.",
-                    QMessageBox.Icon.Warning
                 )
-                return False
-
             seen.add(sample)
 
-            for col, elem in enumerate(self.element_names, start=1):
+            for row in range(1, self.table.rowCount()):
                 text = self._cell_text(row, col)
-
-                if text == "":
+                if not text:
                     continue
-
                 try:
-                    float(text)
+                    parse_content(text)
                 except ValueError:
-                    self._show_msg(
+                    return (
                         "Invalid Value",
-                        f"Sample '{sample}', element '{elem}' has invalid value:\n{text}",
-                        QMessageBox.Icon.Warning
+                        f"Sample '{sample}', {self._row_text(row)}: '{text}' is not a "
+                        "content. Enter a number of 0 or more, or leave it blank.",
                     )
-                    return False
+        return None
 
-        return True
+    def _collect(self) -> list:
+        """The named columns; only call it when _problem() found nothing."""
+        standards = []
+        for col in range(self.table.columnCount()):
+            sample = self._cell_text(self.NAME_ROW, col).upper()
+            if not sample:
+                continue
+            values = dict(self.table.item(self.NAME_ROW, col).data(self.HIDDEN_ROLE) or {})
+            for row, channel in enumerate(self.channels, start=1):
+                text = self._cell_text(row, col)
+                if text:
+                    values[channel["key"]] = parse_content(text)
+            standards.append({
+                "sample": sample,
+                "previous": self._registered_name(col),
+                "values": values,
+            })
+        return standards
 
-    def _save(self):
-        data = self._collect()
+    def _over_100(self) -> list:
+        """Texts of the contents above 100 %."""
+        found = []
+        for col in range(self.table.columnCount()):
+            for row in range(1, self.table.rowCount()):
+                text = self._cell_text(row, col)
+                if text and float(text) > 100:
+                    found.append(
+                        f"{self._cell_text(self.NAME_ROW, col)}, {self._row_text(row)}: {text}"
+                    )
+        return found
 
+    def _save(self) -> bool:
+        """Check and save the table; False (after a message) when it was not saved."""
+        problem = self._problem()
+        if problem:
+            self._show_msg(*problem, QMessageBox.Icon.Warning)
+            return False
+
+        over = self._over_100()
+        if over and not self._show_question(
+            "Content Above 100 %",
+            "\n".join(over[:10])
+            + ("\n..." if len(over) > 10 else "")
+            + "\n\nThis is only right for 100% corrected contents. Save anyway?",
+        ):
+            return False
+
+        standards = self._collect()
         session = get_session()
-
         try:
-            sync_standards(session, self.group_id, data["standards"])
             group = session.get(AnalyticalGroup, self.group_id)
-
-            if group:
-                group.page_05_chemical_standards = data
-                session.commit()
-
+            if group is None:
+                self._show_msg(
+                    "Not Saved", "This analytical group no longer exists.",
+                    QMessageBox.Icon.Critical
+                )
+                return False
+            group.page_05_chemical_standards = {
+                "standards": [
+                    {"sample": entry["sample"], "values": entry["values"]}
+                    for entry in standards
+                ]
+            }
+            sync_standards(session, self.group_id, standards)
+        except SQLAlchemyError as e:
+            self._show_msg(
+                "Not Saved", f"The standards could not be saved:\n{e}",
+                QMessageBox.Icon.Critical
+            )
+            return False
         finally:
             session.close()
+
+        self._load()
+        return True
 
     # =========================================================================
     # Button Actions
     # =========================================================================
 
     def _on_add_standard(self):
-        self._add_empty_row()
+        self._add_standard()
+        self.table.setCurrentCell(self.NAME_ROW, self.table.columnCount() - 1)
 
     def _on_delete_selected(self):
-        selected = self.table.selectionModel().selectedRows()
+        col = self.table.currentColumn()
 
-        if not selected:
+        if col < 0:
             self._show_msg(
                 "Delete",
-                "Please select a row to delete.",
+                "Please select a cell of the standard to delete.",
                 QMessageBox.Icon.Warning
             )
             return
 
-        row = selected[0].row()
-        sample = self._cell_text(row, self.COL_SAMPLE)
-
-        if QMessageBox.question(
-            self,
-            "Delete Standard",
-            f"Delete selected standard '{sample or '(blank)'}'?",
-            QMessageBox.StandardButton.Yes |
-            QMessageBox.StandardButton.No
-        ) != QMessageBox.StandardButton.Yes:
+        sample = self._cell_text(self.NAME_ROW, col) or "(blank)"
+        text = f"Delete standard '{sample}' (No. {col + 1})?"
+        if self._registered_name(col):
+            text += (
+                "\n\nIts Job 7 intensities are deleted with it. "
+                "Nothing is deleted until you save."
+            )
+        if not self._show_question("Delete Standard", text):
             return
 
-        self.table.removeRow(row)
+        self.table.removeColumn(col)
+        self._number_columns()
 
-        if self.table.rowCount() == 0:
-            self._add_empty_row()
+        if self.table.columnCount() == 0:
+            self._add_standard()
 
     def _on_import_job7_samples(self):
         """
         Import sample names from Job 7 working curve measurements.
 
-        This fills only missing sample rows.
+        This adds only the missing samples.
         It does not overwrite chemical values.
         """
         session = get_session()
@@ -589,8 +699,8 @@ class ChemicalStandardsPage(QWidget):
 
         existing = set()
 
-        for row in range(self.table.rowCount()):
-            sample = self._cell_text(row, self.COL_SAMPLE).upper()
+        for col in range(self.table.columnCount()):
+            sample = self._cell_text(self.NAME_ROW, col).upper()
 
             if sample:
                 existing.add(sample)
@@ -606,24 +716,90 @@ class ChemicalStandardsPage(QWidget):
             if sample in existing:
                 continue
 
-            self._add_empty_row(sample)
+            self._add_standard(sample)
             existing.add(sample)
             added += 1
 
+        self._drop_blank_columns()
         self._show_msg(
             "Import Complete",
             f"Imported {added} sample name(s) from Job 7 measurements."
         )
 
+    def _drop_blank_columns(self):
+        """Remove the unused empty columns after an import added real ones."""
+        for col in range(self.table.columnCount() - 1, -1, -1):
+            if (
+                self.table.columnCount() > 1
+                and self._column_is_blank(col)
+                and not self._registered_name(col)
+            ):
+                self.table.removeColumn(col)
+        self._number_columns()
+
+    def _read_csv(self, path: str):
+        """([(sample, {table row: content})], [ignored headers]) of a CSV file.
+
+        Raises ValueError naming the cell when anything in the file is wrong.
+        """
+        with open(path, "r", newline="", encoding="utf-8-sig") as f:
+            lines = [line for line in csv.reader(f) if any(cell.strip() for cell in line)]
+
+        headers = [cell.strip().upper() for cell in lines[0]] if lines else []
+        if "SAMPLE" not in headers:
+            raise ValueError("The CSV must have a 'Sample' column.")
+        sample_col = headers.index("SAMPLE")
+
+        targets, ignored = {}, []
+        for index, header in enumerate(headers):
+            if index == sample_col or not header:
+                continue
+            # NAME#AR is one channel; a plain NAME is every channel of that name.
+            rows = [r for r, c in enumerate(self.channels, start=1) if c["key"] == header] or [
+                r for r, c in enumerate(self.channels, start=1)
+                if c["label"].strip().upper() == header
+            ]
+            if rows:
+                targets[index] = rows
+            else:
+                ignored.append(lines[0][index].strip())
+
+        entries, seen = [], set()
+        for line in lines[1:]:
+            sample = line[sample_col].strip().upper() if sample_col < len(line) else ""
+            if not sample:
+                raise ValueError(f"A line has no sample name: {', '.join(line)}")
+            if sample in seen:
+                raise ValueError(f"Sample '{sample}' is in the file more than once.")
+            seen.add(sample)
+
+            contents = {}
+            for index, rows in targets.items():
+                text = line[index].strip() if index < len(line) else ""
+                if not text:
+                    continue
+                try:
+                    value = parse_content(text)
+                except ValueError:
+                    raise ValueError(
+                        f"Sample '{sample}', {lines[0][index].strip()}: "
+                        f"'{text}' is not a content."
+                    ) from None
+                contents.update({row: value for row in rows})
+            entries.append((sample, contents))
+
+        if not entries:
+            raise ValueError("The CSV has no samples.")
+        if not targets:
+            raise ValueError("No CSV column matches an element of this group.")
+        return entries, ignored
+
     def _on_import_csv(self):
         """
-        Import CSV format:
+        Import a CSV: Sample,C,SI,MN,... with one line per standard.
 
-            Sample,C,SI,MN,...
-            STD_01,0.12,0.25,0.70
-            STD_02,0.35,0.60,1.20
-
-        Headers must match Page 3 element/display names.
+        The whole file is checked before the table is touched. Samples that are
+        already in the table are updated, new ones are added, others stay.
         """
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -636,44 +812,43 @@ class ChemicalStandardsPage(QWidget):
             return
 
         try:
-            with open(path, "r", newline="", encoding="utf-8-sig") as f:
-                reader = csv.DictReader(f)
-                rows = list(reader)
-
-            if not reader.fieldnames or "Sample" not in reader.fieldnames:
-                raise ValueError("CSV must contain a 'Sample' column.")
-
-            self.table.setRowCount(0)
-
-            for csv_row in rows:
-                sample = str(csv_row.get("Sample", "")).strip().upper()
-
-                if not sample:
-                    continue
-
-                values = {}
-
-                for elem in self.element_names:
-                    raw = str(csv_row.get(elem, "")).strip()
-
-                    if raw == "":
-                        continue
-
-                    values[elem] = float(raw)
-
-                self._add_empty_row(sample, values)
-
-            if self.table.rowCount() == 0:
-                self._add_empty_row()
-
-            self._show_msg("Imported", "Chemical standards imported successfully.")
-
-        except Exception as e:
+            entries, ignored = self._read_csv(path)
+        except (OSError, ValueError, csv.Error) as e:
             self._show_msg(
                 "Import Failed",
-                str(e),
+                f"{e}\n\nThe table was not changed.",
                 QMessageBox.Icon.Critical
             )
+            return
+
+        columns = {
+            self._cell_text(self.NAME_ROW, col).upper(): col
+            for col in range(self.table.columnCount())
+        }
+        added = 0
+        for sample, contents in entries:
+            col = columns.get(sample)
+            if col is None:
+                self._add_standard(sample)
+                col = self.table.columnCount() - 1
+                added += 1
+            for row, value in contents.items():
+                self._set_content(row, col, value)
+        self._drop_blank_columns()
+
+        text = (
+            f"{added} standard(s) added, {len(entries) - added} updated.\n"
+            "Press OK to save them."
+        )
+        if ignored:
+            text += (
+                "\n\nThese columns match no element of this group and were ignored:\n"
+                + ", ".join(ignored)
+            )
+        self._show_msg(
+            "Imported", text,
+            QMessageBox.Icon.Warning if ignored else QMessageBox.Icon.Information
+        )
 
     def _on_export_csv(self):
         path, _ = QFileDialog.getSaveFileName(
@@ -689,62 +864,26 @@ class ChemicalStandardsPage(QWidget):
         try:
             with open(path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
-
-                writer.writerow(["Sample"] + self.element_names)
-
-                for row in range(self.table.rowCount()):
-                    sample = self._cell_text(row, self.COL_SAMPLE)
-
-                    if not sample:
-                        continue
-
-                    out_row = [sample]
-
-                    for col in range(1, self.table.columnCount()):
-                        out_row.append(self._cell_text(row, col))
-
-                    writer.writerow(out_row)
-
-            self._show_msg(
-                "Exported",
-                f"Chemical standards exported to:\n{path}"
-            )
-
-        except Exception as e:
-            self._show_msg(
-                "Export Failed",
-                str(e),
-                QMessageBox.Icon.Critical
-            )
-
-    def _on_ok(self):
-        if not self._validate():
+                writer.writerow(["Sample"] + [channel["key"] for channel in self.channels])
+                for col in range(self.table.columnCount()):
+                    if self._cell_text(self.NAME_ROW, col):
+                        writer.writerow(
+                            self._cell_text(row, col) for row in range(self.table.rowCount())
+                        )
+        except OSError as e:
+            self._show_msg("Export Failed", str(e), QMessageBox.Icon.Critical)
             return
 
-        try:
-            self._save()
-        except ValueError as e:
-            self._show_msg(
-                "Invalid Data",
-                str(e),
-                QMessageBox.Icon.Warning
-            )
+        self._show_msg("Exported", f"Chemical standards exported to:\n{path}")
+
+    def _on_ok(self):
+        if not self._save():
             return
 
         self._show_msg("Saved", "Chemical standard values saved successfully.")
 
     def _on_regression(self):
-        if not self._validate():
-            return
-
-        try:
-            self._save()
-        except ValueError as e:
-            self._show_msg(
-                "Invalid Data",
-                str(e),
-                QMessageBox.Icon.Warning
-            )
+        if not self._save():
             return
 
         try:
@@ -765,17 +904,7 @@ class ChemicalStandardsPage(QWidget):
             )
 
     def _on_page5(self):
-        if not self._validate():
-            return
-
-        try:
-            self._save()
-        except ValueError as e:
-            self._show_msg(
-                "Invalid Data",
-                str(e),
-                QMessageBox.Icon.Warning
-            )
+        if not self._save():
             return
 
         try:

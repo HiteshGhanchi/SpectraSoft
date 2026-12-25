@@ -67,29 +67,121 @@ def upsert_standard(
 
 
 def sync_standards(session, group_id: int, entries: list[dict]) -> list[WorkingStandard]:
-    """Make normalized standards exactly match the current editor contents."""
+    """Make the registered standards exactly match the editor contents.
+
+    An entry may carry "previous", the name it was registered under. The manual
+    (7.1 Note 3) keeps name, contents and measured intensity of a sample as one
+    record, so a renamed standard keeps its intensities and FLAG marks, and a
+    deleted one takes them with it. Everything is saved together or not at all.
+    """
     desired = {}
     for entry in entries or []:
         sample = _key(entry.get("sample"))
         if sample:
-            desired[sample] = entry.get("values", {})
+            desired[sample] = (_key(entry.get("previous")), entry.get("values") or {})
 
     existing = {
         standard.sample_name: standard
         for standard in list_standards(session, group_id)
     }
-    for sample, values in desired.items():
-        standard = upsert_standard(session, group_id, sample, values)
-        desired_keys = {_key(element) for element in (values or {})}
-        for value in list(standard.values):
-            if value.element_key not in desired_keys:
-                session.delete(value)
+    # Which registered record each entry continues; renames choose first.
+    records = {}
+    for sample, (previous, _values) in desired.items():
+        if previous in existing:
+            records[sample] = existing[previous]
+    claimed = {standard.id for standard in records.values()}
+    for sample in desired:
+        if sample not in records and sample in existing:
+            if existing[sample].id not in claimed:
+                records[sample] = existing[sample]
+                claimed.add(existing[sample].id)
 
-    for sample, standard in existing.items():
-        if sample not in desired:
-            session.delete(standard)
-    session.commit()
+    deleted = {name for name, std in existing.items() if std.id not in claimed}
+    renamed = {
+        std.sample_name: sample
+        for sample, std in records.items()
+        if std.sample_name != sample
+    }
+
+    try:
+        for name in deleted:
+            session.delete(existing[name])
+        # Temporary names first, so two standards can swap names.
+        for old in renamed:
+            existing[old].sample_name = f"~RENAMING~{existing[old].id}"
+        session.flush()
+
+        # SQLite reuses the id of a deleted standard: intensities left behind
+        # would be taken over by the next standard that is registered.
+        kept_ids = [standard.id for standard in records.values()]
+        session.query(WorkingCurveMeasurement).filter(
+            WorkingCurveMeasurement.analytical_group_id == group_id,
+            WorkingCurveMeasurement.standard_id.notin_(kept_ids),
+        ).delete(synchronize_session=False)
+
+        for sample, (_previous, values) in desired.items():
+            standard = records.get(sample)
+            if standard is None:
+                standard = WorkingStandard(
+                    analytical_group_id=group_id, sample_name=sample
+                )
+                session.add(standard)
+            standard.sample_name = sample
+            _set_standard_values(standard, values)
+
+        _move_group_samples(session.get(AnalyticalGroup, group_id), renamed, deleted)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
     return list_standards(session, group_id)
+
+
+def _set_standard_values(standard: WorkingStandard, values: dict) -> None:
+    wanted = {_key(element): float(v) for element, v in values.items() if _key(element)}
+    for row in list(standard.values):
+        if row.element_key in wanted:
+            row.known_value = wanted.pop(row.element_key)
+        else:
+            standard.values.remove(row)
+    for element, value in wanted.items():
+        standard.values.append(
+            WorkingStandardValue(element_key=element, known_value=value)
+        )
+
+
+def _move_group_samples(group, renamed: dict, deleted: set) -> None:
+    """Rename or drop samples in the group's Job 7 records and FLAG marks."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    data = group.page_05_wc_measurements if group else None
+    if not isinstance(data, dict) or not (renamed or deleted):
+        return
+    data = dict(data)
+
+    measurements = data.get("measurements")
+    if isinstance(measurements, list):
+        data["measurements"] = [
+            {**entry, "sample": renamed.get(_key(entry.get("sample")), entry.get("sample"))}
+            for entry in measurements
+            if _key(entry.get("sample")) not in deleted
+        ]
+
+    flags = data.get("flags")
+    if isinstance(flags, dict):
+        moved = {}
+        for element, samples in flags.items():
+            kept = {
+                renamed.get(_key(sample), sample): mark
+                for sample, mark in (samples if isinstance(samples, dict) else {}).items()
+                if _key(sample) not in deleted
+            }
+            if kept:
+                moved[element] = kept
+        data["flags"] = moved
+
+    group.page_05_wc_measurements = data
+    flag_modified(group, "page_05_wc_measurements")
 
 
 def _get_standard(session, group_id: int, sample_name: str) -> WorkingStandard:
