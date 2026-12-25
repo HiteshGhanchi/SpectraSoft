@@ -1,6 +1,6 @@
 import os
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from core.persistence.database import Base
-from core.persistence.models import AnalyticalGroup
+from core.persistence.models import AnalyticalGroup, ProductSpecification
 from core.persistence.result_repository import file_analysis_result
 
 
@@ -27,18 +27,22 @@ class ReportPageUITests(unittest.TestCase):
         session.add(group)
         session.commit()
         self.group_id = group.id
-        result = file_analysis_result(
-            session,
-            self.group_id,
-            "X",
-            "SAMPLE-1",
-            [{"FE": 10.0}],
-            {"FE": 10.0},
-            {"FE": 10.0},
-            {"FE": "OK"},
-            {"product_name": "P-1", "method": "v1"},
-        )
-        result.occurred_at = datetime(2026, 1, 1, 8)
+        session.add(ProductSpecification(
+            analytical_group_id=group.id, product_name="P-1", element_key="FE",
+            lower_limit=5.0, upper_limit=11.0,
+        ))
+        for index, (sample, value, product, flag) in enumerate(
+            [("SAMPLE-1", 10.0, "P-1", "OK"), ("SAMPLE-2", 12.0, "P-1", "H"),
+             ("OTHER", 7.0, "", "OK")]
+        ):
+            result = file_analysis_result(
+                session, self.group_id, "X", sample,
+                [{"FE": value - 1}, {"FE": value + 1}], {"FE": value}, {"FE": value},
+                {"FE": flag}, {"product_name": product, "method": "v1"},
+            )
+            result.occurred_at = (
+                datetime(2026, 1, 1 + index, 8).astimezone(timezone.utc).replace(tzinfo=None)
+            )
         session.commit()
         session.close()
 
@@ -51,38 +55,81 @@ class ReportPageUITests(unittest.TestCase):
         self.page_module.get_session = self.original_session
         self.engine.dispose()
 
-    def test_page_loads_real_rows_and_exposes_all_report_modes(self):
+    def page(self, mode=None, product=None, **edits):
         page = self.page_module.ResultReportPage(None, self.group_id, "STEEL")
-        self.assertEqual(page.table.rowCount(), 1)
-        self.assertIn("Daily by group", [page.mode_combo.itemText(i) for i in range(page.mode_combo.count())])
-        self.assertIn("Long-term X-R", [page.mode_combo.itemText(i) for i in range(page.mode_combo.count())])
-        self.assertIn("Histogram", [page.mode_combo.itemText(i) for i in range(page.mode_combo.count())])
-        self.assertIn("SAMPLE-1", page.table.item(0, 2).text())
-
-    def test_filters_and_detail_show_stored_burns_method_and_flags(self):
-        page = self.page_module.ResultReportPage(None, self.group_id, "STEEL")
-        page.sample_edit.setText("SAMPLE-1")
+        for name, text in edits.items():
+            getattr(page, name).setText(text)
+        if product:
+            page.product_combo.setCurrentText(product)
+        if mode:
+            page.mode_combo.setCurrentText(mode)
         page.refresh_button.click()
+        return page
+
+    @staticmethod
+    def cells(page):
+        return [[page.table.item(r, c).text() for c in range(page.table.columnCount())]
+                for r in range(page.table.rowCount())]
+
+    def test_daily_report_lists_every_result_with_contents_marks_and_local_time(self):
+        self.assertEqual(self.cells(self.page()), [
+            ["2026-01-01 08:00", "X", "SAMPLE-1", "P-1", "10"],
+            ["2026-01-02 08:00", "X", "SAMPLE-2", "P-1", "12 H"],
+            ["2026-01-03 08:00", "X", "OTHER", "-", "7"],
+        ])
+        by_sample = self.cells(self.page("Daily by sample"))
+        self.assertEqual([row[2] for row in by_sample], ["OTHER", "SAMPLE-1", "SAMPLE-2"])
+
+    def test_period_is_inclusive_and_a_wrong_date_is_reported(self):
+        page = self.page(start_date_edit="2026-01-01", end_date_edit="2026-01-02")
+        self.assertEqual(page.table.rowCount(), 2)
+        page = self.page(start_date_edit="01/02/2026")
         self.assertEqual(page.table.rowCount(), 1)
-        page.table.selectRow(0)
-        self.assertIn("Burns", page.detail_label.text())
-        self.assertIn("method", page.detail_label.text())
-        self.assertIn("OK", page.detail_label.text())
+        page = self.page(start_date_edit="2026-13-01")
+        self.assertIn("is not a date", page.summary_label.text())
+        self.assertEqual(page.table.rowCount(), 0)
+        self.assertFalse(page.print_button.isEnabled())
+        page = self.page(start_date_edit="2020-01-01")
+        self.assertEqual(page.summary_label.text(), "No data in the period.")
 
-    def test_csv_and_print_actions_are_wired(self):
-        page = self.page_module.ResultReportPage(None, self.group_id, "STEEL")
-        self.assertTrue(page.export_button.isEnabled())
-        self.assertTrue(page.print_button.isEnabled())
-        self.assertTrue(hasattr(page, "_on_print_preview"))
-        self.assertIn("correction", page.modification_note.text().lower())
+    def test_selected_row_shows_its_burns(self):
+        page = self.page()
+        page.table.selectRow(1)
+        self.assertIn("burns 11, 13", page.detail_label.text())
+        self.assertIn("12 H", page.detail_label.text())
 
-    def test_histogram_mode_accepts_limits_and_exposes_capability_statistics(self):
-        page = self.page_module.ResultReportPage(None, self.group_id, "STEEL")
-        page.lower_limit_edit.setText("0")
-        page.upper_limit_edit.setText("20")
-        page.mode_combo.setCurrentText("Histogram")
-        self.assertIn("Cp=", page.table.item(0, 4).text())
-        self.assertIn("Cpk=", page.table.item(0, 4).text())
+    def test_histogram_uses_the_limits_of_the_product_else_the_typed_ones(self):
+        rows = dict(self.cells(self.page("Histogram", "P-1")))
+        self.assertEqual((rows["Number of data"], rows["Above upper limit"]), ("2", "1"))
+        self.assertNotEqual(rows["Cp"], "-")
+        rows = dict(self.cells(self.page(
+            "Histogram", lower_limit_edit="8", upper_limit_edit="20")))
+        self.assertEqual((rows["Number of data"], rows["Below lower limit"]), ("3", "1"))
+        self.assertEqual(dict(self.cells(self.page("Histogram")))["Cp"], "-")
+        page = self.page("Histogram", lower_limit_edit="9", upper_limit_edit="8")
+        self.assertIn("below the upper", page.summary_label.text())
+
+    def test_trend_reports_draw_points_and_limits(self):
+        for mode in ("Long-term X-R", "Stability"):
+            page = self.page(mode, "P-1")
+            title, values, limits = page.trend_chart.panels[0]
+            self.assertEqual(values, [10.0, 12.0])
+            self.assertEqual([line[1] for line in limits], [11.0, 5.0])
+            self.assertEqual(page.trend_chart.panels[1][1], [2.0, 2.0])
+        page = self.page("Stability", sample_edit="OTHER")
+        self.assertIn("at least two", page.summary_label.text())
+        self.assertTrue(page.trend_chart.isHidden())
+
+    def test_frequency_counts_day_job_product_and_sample(self):
+        rows = self.cells(self.page("Analytical frequency"))
+        self.assertIn(["Job", "X", "3"], rows)
+        self.assertIn(["Product", "P-1", "2"], rows)
+
+    def test_printout_holds_every_row_and_the_chart(self):
+        text = self.page()._print_document().toPlainText()
+        for word in ("SAMPLE-1", "SAMPLE-2", "OTHER", "12 H"):
+            self.assertIn(word, text)
+        self.assertIn("img", self.page("Histogram")._print_document().toHtml())
 
 
 if __name__ == "__main__":

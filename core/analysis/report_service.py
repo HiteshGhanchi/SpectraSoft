@@ -11,18 +11,24 @@ import csv
 import io
 import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from statistics import mean, stdev
 from typing import Iterable
 
+from core.analysis.display_format import format_result
+from core.analysis.result_evaluation import mark_average
+
+DAY_START = time(7)  # manual 10, note 1: a day runs from 7:00 a.m. to 7:00 a.m.
+
 
 @dataclass(frozen=True)
 class ReportFilters:
-    """Dates are inclusive reporting days (07:00 UTC to next 07:00 UTC).
+    """Dates are inclusive reporting days (07:00 to 07:00 local time).
 
-    Explicit datetimes instead denote exact inclusive instants. SQLite stores
-    the existing server-generated timestamps as naive UTC.
+    A start without an end means that one day (manual 10.1, note 2). Explicit
+    datetimes are exact inclusive instants in local time.
     """
 
     start: date | datetime | None = None
@@ -36,23 +42,30 @@ def _as_datetime(value: date | datetime | None, *, end: bool = False) -> datetim
     if value is None:
         return None
     if isinstance(value, datetime):
-        return _utc_naive(value)
-    boundary = datetime.combine(value, time(7))
+        return value.astimezone().replace(tzinfo=None) if value.tzinfo else value
+    boundary = datetime.combine(value, DAY_START)
     return boundary + timedelta(days=1) - timedelta(microseconds=1) if end else boundary
 
 
-def _utc_naive(value):
-    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+def local_time(result) -> datetime | None:
+    """When the result was filed, in local time (SQLite keeps it as naive UTC)."""
+    value = getattr(result, "occurred_at", None)
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone().replace(tzinfo=None)
 
 
 def _result_datetime(result) -> datetime:
-    value = getattr(result, "occurred_at", None)
-    return _utc_naive(value) if isinstance(value, datetime) else datetime.min
+    return local_time(result) or datetime.min
 
 
 def reporting_day(result):
     occurred = _result_datetime(result)
-    return (occurred - timedelta(hours=7)).date().isoformat() if occurred != datetime.min else "(date not recorded)"
+    if occurred == datetime.min:
+        return "(date not recorded)"
+    return (occurred - timedelta(hours=DAY_START.hour)).date().isoformat()
 
 
 def _normal_text(value) -> str:
@@ -74,15 +87,57 @@ def product_name(result) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _sample_matcher(pattern: str):
+    """Match part of a name, or with "?" the manual's index: A??? starts with A."""
+    text = pattern.strip().casefold()
+    if "?" not in text:
+        return lambda name: text in name.casefold()
+    expression = re.escape(text.rstrip("?")).replace(r"\?", ".")
+    if text.endswith("?"):
+        expression += ".*"
+    compiled = re.compile(expression, re.DOTALL)
+    return lambda name: compiled.fullmatch(name.casefold()) is not None
+
+
+def element_names(results: Iterable) -> list[str]:
+    """Every element of the results, in the order the analysis stored them."""
+    return list(dict.fromkeys(
+        str(element) for result in results for element in (result.final_concentrations or {})
+    ))
+
+
+def content_texts(result) -> dict[str, str]:
+    """Each content as the job showed it: Page 8 format, then H, L, Tr or R."""
+    snapshot = result.method_snapshot if isinstance(result.method_snapshot, dict) else {}
+    page8 = snapshot.get("page_08_display")
+    rows = page8.get("rows") if isinstance(page8, dict) else None
+    formats = {}
+    for row in rows or []:
+        formats.setdefault(_normal_text(row.get("name")).upper(), row)
+    flags = result.flags or {}
+    texts = {}
+    for element, value in (result.final_concentrations or {}).items():
+        if finite_number(value) is None:
+            texts[element] = ""
+            continue
+        row = formats.get(str(element).strip().upper(), {})
+        text = format_result(value, row.get("fig"), row.get("deci"), row.get("magn"))
+        texts[element] = mark_average(text, flags.get(element, ""))
+    return texts
+
+
 def filter_results(results: Iterable, filters: ReportFilters | None = None) -> list:
     """Apply date, sample, job, and product filters and return newest first."""
 
     filters = filters or ReportFilters()
     start = _as_datetime(filters.start)
-    end = _as_datetime(filters.end, end=True)
+    last_day = filters.end
+    if last_day is None and not isinstance(filters.start, datetime):
+        last_day = filters.start
+    end = _as_datetime(last_day, end=True)
     if start and end and start > end:
         raise ValueError("Start date must not be after end date.")
-    sample = filters.sample_name.strip().casefold()
+    matches_sample = _sample_matcher(filters.sample_name)
     job = filters.job.strip().upper()
     product = filters.product_name.strip().casefold()
     selected = []
@@ -92,11 +147,11 @@ def filter_results(results: Iterable, filters: ReportFilters | None = None) -> l
             continue
         if end and occurred > end:
             continue
-        if sample and sample not in _normal_text(getattr(result, "sample_name", "")).casefold():
+        if not matches_sample(_normal_text(getattr(result, "sample_name", ""))):
             continue
         if job and job != _normal_text(getattr(result, "job", "")).upper():
             continue
-        if product and product not in product_name(result).casefold():
+        if product and product != product_name(result).casefold():
             continue
         selected.append(result)
     return sorted(selected, key=lambda item: (_result_datetime(item), getattr(item, "id", 0)), reverse=True)
@@ -352,7 +407,4 @@ def export_results_csv(results: Iterable, include_details: bool = True) -> str:
     return output.getvalue()
 
 
-CORRECTION_SCHEMA_NOTE = (
-    "Stored-result modification is read-only until an immutable result correction "
-    "table is integrated; the original AnalysisResult must remain unchanged."
-)
+CORRECTION_NOTE = "Filed results are read-only: data correction (manual 10.5) is not available yet."

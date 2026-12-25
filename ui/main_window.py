@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QKeySequence, QShortcut
-from core.persistence.database import DB_PATH, SessionLocal, engine
+from core.persistence.database import DB_PATH, SessionLocal, engine, init_db
 from core.maintenance.service import MaintenanceService
 from ui.hv_control import HighVoltageButton
 from ui.theme import harmonize_widget_tree
@@ -130,7 +130,7 @@ class MainWindow(QMainWindow):
         report_m.addAction(self.action_report)
 
         maintenance_m = mb.addMenu("Maintenance")
-        self.action_maintenance = QAction("Maintenance and Backup", self)
+        self.action_maintenance = QAction("Burn Counters and Journal", self)
         self.action_maintenance.setCheckable(True)
         self.action_maintenance.triggered.connect(self._open_maintenance)
         maintenance_m.addAction(self.action_maintenance)
@@ -142,7 +142,7 @@ class MainWindow(QMainWindow):
         backup_m.addAction(self.action_backup)
 
         result_m = mb.addMenu("Result Settings")
-        self.action_result_settings = QAction("Product / R Control / Optional", self)
+        self.action_result_settings = QAction("Product Limits and R Control", self)
         self.action_result_settings.setCheckable(True)
         self.action_result_settings.triggered.connect(self._open_result_settings)
         result_m.addAction(self.action_result_settings)
@@ -466,18 +466,8 @@ class MainWindow(QMainWindow):
     def _open_maintenance(self):
         from ui.maintenance.maintenance_page import MaintenancePage
 
-        def dispose_database():
-            engine.dispose()
-
-        service = MaintenanceService(SessionLocal)
         self._set_active_menu(self.action_maintenance)
-        self.set_right_widget(
-            MaintenancePage(
-                service,
-                database_path=DB_PATH,
-                dispose_callback=dispose_database,
-            )
-        )
+        self.set_right_widget(MaintenancePage(MaintenanceService(SessionLocal)))
 
     def _open_backup_transfer(self):
         from ui.settings.backup_page import BackupTransferPage
@@ -485,13 +475,17 @@ class MainWindow(QMainWindow):
         def dispose_database():
             engine.dispose()
 
+        def after_import():
+            init_db()  # adds what an older data file does not have yet
+            self._group_panel._load()
+
         self._set_active_menu(self.action_backup)
         self.set_right_widget(
             BackupTransferPage(
                 self,
                 DB_PATH,
                 dispose_callback=dispose_database,
-                after_import=self._group_panel._load,
+                after_import=after_import,
             )
         )
 

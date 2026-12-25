@@ -30,7 +30,7 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from ui.analysis.job_page_style import restyle_job_page
+from ui.analysis.job_page_style import restyle_job_page, show_burn_counters
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.analysis.job_channels import job_channel_rows, load_master_names
@@ -60,9 +60,6 @@ class Job5RunPage(QWidget):
         self.element_names = []
         self.channel_rows = []
 
-        # Counters for footer
-        self.an_count = 0
-        self.tan_count = 0
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -357,8 +354,7 @@ class Job5RunPage(QWidget):
         fill_intensity_table(self.table, self.channel_rows, self.results)
 
     def _update_footer_counts(self):
-        self.an_label.setText(f"AN: {self.an_count}")
-        self.tan_label.setText(f"TAN: {self.tan_count}")
+        show_burn_counters(self)
 
     # =========================================================================
     # Actions
@@ -438,8 +434,6 @@ class Job5RunPage(QWidget):
         else:
             data = results
 
-        self.an_count += 1
-        self.tan_count += 1
         self._update_footer_counts()
 
         self.results.append(data)

@@ -38,8 +38,6 @@ def make_page(sample="A", rows=None, n=1):
     page.an_label = QLabel()
     page.tan_label = QLabel()
     page.progress_bar = Mock()
-    page.an_count = 0
-    page.tan_count = 0
     page._filed = False
     page.n_spin = Mock()
     page.n_spin.value.return_value = n

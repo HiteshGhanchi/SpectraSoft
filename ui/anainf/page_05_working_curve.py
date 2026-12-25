@@ -821,7 +821,7 @@ class WorkingCurvePage(QWidget):
                 curve.curve_type,
                 curve.status,
                 str(curve.point_count),
-                f"{curve.r2 if curve.r2 is not None else '—'} / {curve.rmse if curve.rmse is not None else '—'}",
+                " / ".join("—" if v is None else f"{v:.5f}" for v in (curve.r2, curve.rmse)),
             ]
             for col, value in enumerate(values):
                 self.curve_versions.setItem(index, col, QTableWidgetItem(value))

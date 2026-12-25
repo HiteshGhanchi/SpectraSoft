@@ -44,6 +44,7 @@ from ui.theme import COLORS
 
 FILE_EXTENSION = ".ssdata"
 FILE_FILTER = f"SpectraSoft data file (*{FILE_EXTENSION})"
+OPEN_FILTER = f"SpectraSoft data or safety copy (*{FILE_EXTENSION} *.db)"
 
 # Counted for the "what is saved on this laptop" card: (label, table).
 SUMMARY_TABLES = (
@@ -168,8 +169,9 @@ class BackupTransferPage(QWidget):
         self.folder_button.clicked.connect(self._on_open_folder)
         layout.addWidget(
             self._card(
-                "2. Load data from another laptop",
-                "Replaces all data on this laptop with the data in the file. The current "
+                "2. Load data",
+                "Opens a file from another laptop, or an earlier safety copy, and replaces "
+                "all data on this laptop with it. The current "
                 "data is first kept as a safety copy, so nothing is lost by mistake.",
                 [self._button_row(self.import_button, self.folder_button)],
             )
@@ -255,7 +257,7 @@ class BackupTransferPage(QWidget):
 
     def _choose_open_path(self) -> str:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Load data from a file", str(Path.home()), f"{FILE_FILTER};;All files (*)"
+            self, "Load data from a file", str(Path.home()), OPEN_FILTER
         )
         return path
 
@@ -294,12 +296,22 @@ class BackupTransferPage(QWidget):
             "Copy this file to the other laptop and use 'Load data from a file' there.",
         )
 
+    def _load_file(self, path, safety=None, dry_run=False):
+        """Check or load a data file, or a safety copy (.db) of this laptop."""
+        if Path(path).suffix.lower() == ".db":
+            return self.service.backup_service.restore(
+                path, confirmed=not dry_run, dry_run=dry_run, pre_restore_backup=safety
+            )
+        return self.service.import_package(
+            path, confirmed=not dry_run, dry_run=dry_run, pre_import_backup=safety
+        )
+
     def _on_import(self):
         path = self._choose_open_path()
         if not path:
             return
         try:
-            check = self.service.import_package(path, dry_run=True)
+            self._load_file(path, dry_run=True)
         except (PortablePackageError, BackupError, OSError, ValueError) as error:
             self.status_label.setText(f"This file cannot be loaded: {error}")
             self._inform(
@@ -309,10 +321,10 @@ class BackupTransferPage(QWidget):
             )
             return
 
-        created = str(getattr(check, "created_at", "") or "unknown date")
+        saved = datetime.fromtimestamp(Path(path).stat().st_mtime)
         if not self._confirm(
             "Replace all data?",
-            f"This file was saved on {created}.\n\n"
+            f"This file was saved on {saved:%Y-%m-%d at %H:%M}.\n\n"
             "Loading it REPLACES all data on this laptop. The current data is kept first "
             "as a safety copy in the backups folder.\n\nContinue?",
         ):
@@ -323,7 +335,7 @@ class BackupTransferPage(QWidget):
             f"before-load-{datetime.now():%Y%m%d-%H%M%S}.db"
         )
         try:
-            self.service.import_package(path, confirmed=True, pre_import_backup=safety)
+            self._load_file(path, safety)
         except (PortablePackageError, BackupError, OSError, ValueError) as error:
             self.status_label.setText(f"Loading failed, current data kept: {error}")
             self._inform(

@@ -44,8 +44,6 @@ def make_page(sample="A", n=1):
     page.progress_bar = Mock()
     page.sample_name = Mock()
     page.index_edit = Mock()
-    page.an_count = 0
-    page.tan_count = 0
     page.n_spin = Mock()
     page.n_spin.value.return_value = n
     page._current_sample_name = lambda: sample

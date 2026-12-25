@@ -44,7 +44,7 @@ from core.persistence.database import get_session
 from sqlalchemy.orm.attributes import flag_modified
 from core.persistence.models import AnalyticalGroup
 from core.persistence.working_curve_repository import list_standards, upsert_measurement
-from ui.analysis.job_page_style import restyle_job_page
+from ui.analysis.job_page_style import restyle_job_page, show_burn_counters
 
 import csv
 
@@ -71,8 +71,6 @@ class Job7RunPage(QWidget):
         self._keys = {}            # {AR number: unique element key}
         self._filed = False
 
-        self.an_count = 0
-        self.tan_count = 0
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -435,6 +433,8 @@ class Job7RunPage(QWidget):
 
         headers, rows = burn_table_data(self.channels, self.results)
 
+        # Cells without a value are not written, so old ones must go first.
+        self.table.clearContents()
         self.table.setRowCount(len(rows))
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
@@ -448,7 +448,7 @@ class Job7RunPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
-                    else Qt.AlignmentFlag.AlignRight
+                    else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                 )
                 self.table.setItem(row_index, col, item)
 
@@ -467,8 +467,7 @@ class Job7RunPage(QWidget):
         return averages
 
     def _update_footer_counts(self):
-        self.an_label.setText(f"AN: {self.an_count}")
-        self.tan_label.setText(f"TAN: {self.tan_count}")
+        show_burn_counters(self)
 
     # =========================================================================
     # Drift Correction
@@ -571,8 +570,6 @@ class Job7RunPage(QWidget):
         """One burn: drift-correct it, add it, and file the standard after the Nth."""
         corrected = self._apply_drift_correction(results)
 
-        self.an_count += 1
-        self.tan_count += 1
         self._update_footer_counts()
 
         self.results.append(corrected)

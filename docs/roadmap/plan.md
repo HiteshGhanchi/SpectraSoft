@@ -128,10 +128,8 @@ Found by reading code:
 - No tests reference Job Selection, Jobs 4–7, X, Y, the Chemical Standards
   and Regression Calculation pages, the group panel, or the Source Codes page.
 - Maintenance hardware operations (waste discharge, manual scanning, lamp test,
-  TAN clear, temperature/voltage/vacuum) are journal-only, not wired to
+  temperature/voltage/vacuum) are journal-only, not wired to
   hardware. → Chapter 10.
-- AN and TAN on the job pages are not real counters (per page, not saved).
-  → Chapter 10.
 - Firmware: the committed `atmega2560pro_virtual_ports.ino` (Port B pins
   32–38, not inverted) must be confirmed as what is flashed. → Chapter 4.
 - Manual items with no screen yet: -HV on/off and manual scanning (Ch 6,
@@ -863,7 +861,9 @@ special formulas. Finally the whole method can be copied to another group.
 ### Known issues
 - Job 4 marked "not available" in Job Selection; untested.
 - Copy group copied nothing (fixed in Chapter 0); per 5.17 it copies the whole method.
-- 5.12 transmission, 5.16 special formula, 5.19 histogram control — implemented?
+- 5.12 transmission, 5.16 special formula, 5.19 histogram control are not built.
+- Page 10 holds the product limits (5.14) and R control values (5.15). Jobs X and
+  Y mark the average with H, L, Tr or R from the chosen product and the R control.
 
 ### Review checklist
 - [ ] Each page against its manual section.
@@ -908,7 +908,10 @@ averages the pair with the least variance. Results can be modified (marked
 
 ### Known issues
 - Job 2 k was not saved (reproduced; fixed in Chapter 0).
-- Jobs X, Y marked "not available" in Job Selection; untested.
+- Job Y asks for the third burn when the first two are out of R control; the
+  average then uses the closest two.
+- Modifying or cancelling a filed result (8.6, 10.5) is not built. It needs its
+  own table, so the filed original stays unchanged.
 
 ### Review checklist
 - [ ] Job X full chain hand-checked on one element.
@@ -940,6 +943,10 @@ Review filed results in each report mode, and browse the run history: every
 run, its burns (including failures) and the exact configuration it used, plus
 the revision history of each configuration page.
 
+### Known issues
+- Days run from 7:00 to 7:00 local time; a product brings its own limits.
+- Data modification (10.5) is not built, see Chapter 8.
+
 ### Review checklist
 - [ ] Each report mode against its manual section and a hand calculation.
 - [ ] Run history: filter by group, job, date, status; open a run.
@@ -967,30 +974,22 @@ Record maintenance, back up and restore the whole system, move data with the
 portable package, and run the instrument's maintenance operations.
 
 ### Known issues
-- Waste discharge, lamp test, TAN clear and the environment display are
+- Waste discharge, lamp test and the environment display are
   journal-only; no hardware commands yet.
 - Backups copy every table, so run history and revisions are included.
-- **AN and TAN counters are placeholders.** The job pages show `AN` and `TAN`,
-  but both only count burns on the page that is open, start at 0 each time, and
-  are not saved. Manual 9.1: TAN is the total number of emissions (cleared by
-  11.7 TAN Clear; the counter electrode is cleaned or replaced every 300
-  burns), and AN is the number of emissions since the last waste discharge.
-  To do (agreed 2026-12-16): keep both counts in the database, add one for every
-  burn on every job (and ATT Adjustment and Manual Scanning), reset AN from
-  Waste Discharge, reset TAN from TAN Clear, and show the stored values on the
-  job pages. Open question for sir: which operations count as an emission.
+- AN and TAN are kept in the table `burn_counters`. Every finished burn sequence
+  of a job and every ATT Adjustment reading adds one. Recording a waste discharge
+  resets AN, "Clear TAN" resets TAN. Open question for sir: which operations
+  count as an emission (an interrupted burn is not counted now).
+- A backup from before a table was added still loads; the table is created after.
 
 ### Review checklist
 - [ ] Backup → restore keeps runs, burns and revisions; an older backup still restores.
 - [ ] Which maintenance operations get real hardware commands.
-- [ ] AN and TAN survive closing the page and the app, and Waste Discharge and
-      TAN Clear reset the right one.
 
 ### Tests to add
 - `test_backup_restore_keeps_run_history`
 - `test_environment_readings_are_recorded` (if 11.8 is wired)
-- `test_tan_counts_every_burn_and_survives_restart`
-- `test_waste_discharge_resets_an_not_tan` / `test_tan_clear_resets_tan`
 
 ### Hardware checks
 - [ ] Each wired maintenance operation on the bench.

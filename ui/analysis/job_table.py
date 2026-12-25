@@ -1,6 +1,7 @@
 """Fills the result table of an analysis job in the shared column convention."""
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem
 
 from core.analysis.job_channels import (
@@ -9,6 +10,7 @@ from core.analysis.job_channels import (
     channel_cells,
     format_intensity,
 )
+from core.analysis.result_evaluation import mark_average
 
 
 def _item(text: str, alignment) -> QTableWidgetItem:
@@ -48,13 +50,16 @@ def fill_intensity_table(table: QTableWidget, channel_rows: list, burns: list) -
     table.resizeRowsToContents()
 
 
-def fill_content_table(table, channels, burns, averages, format_value) -> None:
+def fill_content_table(
+    table, channels, burns, averages, format_value, flags=None
+) -> None:
     """Result table of Jobs X and Y: AR-No., ITG, ELE, NAME, AVE, N=1...
 
     channels are the rows to show, already in display order. Burns and averages
     are keyed by the content name (NAME, else ELE), so both rows of a channel skip
     show the one merged content. format_value(name, value) gives the text with the
-    Page 8 decimals; a missing content stays blank.
+    Page 8 decimals; a missing content stays blank. flags holds the marks of each
+    average (H, L, Tr, R): they follow the AVE value, which is then shown in red.
     """
     lead = len(CHANNEL_COLUMNS)
     headers = list(CHANNEL_COLUMNS) + ["AVE"]
@@ -76,6 +81,12 @@ def fill_content_table(table, channels, burns, averages, format_value) -> None:
         values = [averages.get(name)] + [burn.get(name) for burn in burns]
         for col, value in enumerate(values, start=lead):
             text = "" if value is None else format_value(name, value)
-            table.setItem(row, col, _item(text, number_alignment))
+            item = _item(text, number_alignment)
+            if col == lead and text:
+                marked = mark_average(text, (flags or {}).get(name, ""))
+                if marked != text:
+                    item.setText(marked)
+                    item.setForeground(QColor("#c73535"))
+            table.setItem(row, col, item)
 
     table.resizeRowsToContents()

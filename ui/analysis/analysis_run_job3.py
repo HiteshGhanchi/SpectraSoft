@@ -57,7 +57,7 @@ import csv
 
 # Manual 9.3: the number of analyses N can be set up to 21.
 MAX_BURNS = 21
-from ui.analysis.job_page_style import restyle_job_page
+from ui.analysis.job_page_style import restyle_job_page, show_burn_counters
 
 
 class Job3RecalPage(QWidget):
@@ -90,8 +90,6 @@ class Job3RecalPage(QWidget):
         self.channels = []
         self.required_samples = []
 
-        self.an_count = 0
-        self.tan_count = 0
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -526,7 +524,7 @@ class Job3RecalPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
-                    else Qt.AlignmentFlag.AlignRight
+                    else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                 )
                 self.table.setItem(row_index, col, item)
 
@@ -569,8 +567,7 @@ class Job3RecalPage(QWidget):
         return burn
 
     def _update_footer_counts(self):
-        self.an_label.setText(f"Burns this session: {self.an_count}")
-        self.tan_label.setText(f"TAN: {self.tan_count}")
+        show_burn_counters(self)
 
     def _update_progress_summary(self):
         measured = sorted(self.sample_results.keys())
@@ -695,8 +692,6 @@ class Job3RecalPage(QWidget):
         self.progress_bar.setValue(percent)
 
     def _on_result(self, results: dict):
-        self.an_count += 1
-        self.tan_count += 1
         self._update_footer_counts()
 
         self.results.append(self._burn_from_result(results))
@@ -893,7 +888,7 @@ class Job3RecalPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS) + 2
-                    else Qt.AlignmentFlag.AlignRight
+                    else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                 )
                 self.result_table.setItem(row_index, col, item)
 

@@ -27,3 +27,13 @@ class MaintenanceJournalEntry(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
     )
+
+
+class BurnCounter(Base):
+    """One row (id 1): burns since the last waste discharge, and in total."""
+
+    __tablename__ = "burn_counters"
+
+    id = Column(Integer, primary_key=True)
+    an = Column(Integer, nullable=False, default=0)
+    tan = Column(Integer, nullable=False, default=0)

@@ -72,7 +72,7 @@ class GroupDeleteTests(unittest.TestCase):
         gone = self.fill("GONE")
         # Every group table is really filled, so a forgotten one shows up here.
         empty = {t for t, n in self.counts().items() if n == 0}
-        self.assertEqual(empty - {"source_codes", "maintenance_journal"}, set())
+        self.assertEqual(empty - {"source_codes", "maintenance_journal", "burn_counters"}, set())
         delete_group(self.s, gone)
         self.assertEqual(self.counts(), before)
 

@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.maintenance.emission_counter import read_counts
 from ui.theme import COLORS
 
 CONTROL_HEIGHT = 32
@@ -50,7 +51,7 @@ TABLE_STYLE = (
     f"QTableWidget{{background:{COLORS['surface']};alternate-background-color:{COLORS['canvas']};"
     f"color:{COLORS['text']};border:1px solid {COLORS['border']};border-radius:6px;"
     f"gridline-color:{COLORS['border']};font-size:10pt;}}"
-    f"QTableWidget::item{{padding:0 8px;color:{COLORS['text']};}}"
+    "QTableWidget::item{padding:0 8px;}"
     f"QTableWidget::item:selected{{background:{COLORS['teal_soft']};color:{COLORS['text']};}}"
     f"QHeaderView::section{{background:{COLORS['shell']};color:{COLORS['shell_text']};"
     f"font-weight:700;border:none;border-right:1px solid {COLORS['shell_alt']};padding:7px 8px;}}"
@@ -101,6 +102,13 @@ def _role(button: QPushButton) -> str:
     if text.startswith("cal"):
         return "primary"
     return "secondary"
+
+
+def show_burn_counters(page: QWidget) -> None:
+    """The instrument's burn counts at the bottom of a job (manual 9.1)."""
+    counts = read_counts()
+    page.an_label.setText(f"Burns since waste discharge (AN): {counts.an}")
+    page.tan_label.setText(f"Total burns (TAN): {counts.tan}")
 
 
 def restyle_job_page(page: QWidget) -> None:
@@ -171,9 +179,7 @@ def restyle_job_page(page: QWidget) -> None:
         f"background:transparent;border:none;"
     )
     footer.setFixedHeight(24)
-    # The manual's TAN is the instrument's lifetime emission count, which this
-    # software does not keep, so the page shows only this session's burn count.
-    page.tan_label.hide()
+    show_burn_counters(page)
     for label in (page.an_label, page.tan_label):
         label.setStyleSheet(
             f"color:{COLORS['muted']};font-size:9pt;font-weight:700;background:transparent;"

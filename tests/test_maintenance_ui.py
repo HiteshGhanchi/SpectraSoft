@@ -1,88 +1,95 @@
 import os
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from core.maintenance.emission_counter import BurnCounts, count_burn, read_counts
 from core.maintenance.models import MaintenanceJournalEntry
 from core.maintenance.service import MaintenanceService
 from core.persistence.database import Base
+from ui.maintenance.maintenance_page import MaintenancePage
+
+_app = QApplication.instance() or QApplication([])
+ASK = "ui.maintenance.maintenance_page.QMessageBox.question"
 
 
-class MaintenanceUITests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
+class MaintenancePageTests(unittest.TestCase):
     def setUp(self):
-        self.engine = create_engine("sqlite:///:memory:")
-        Base.metadata.create_all(self.engine, tables=[MaintenanceJournalEntry.__table__])
-        self.session_factory = sessionmaker(bind=self.engine)
-        self.temp_dir = TemporaryDirectory()
-        self.database = Path(self.temp_dir.name) / "live.db"
-        self.database.touch()
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine, tables=[MaintenanceJournalEntry.__table__])
+        self.addCleanup(engine.dispose)
+        self.service = MaintenanceService(sessionmaker(bind=engine))
+        for _ in range(3):
+            count_burn()
 
-    def tearDown(self):
-        self.temp_dir.cleanup()
-        self.engine.dispose()
+    def page(self, operator="Asha"):
+        page = MaintenancePage(self.service)
+        page.operator_edit.setText(operator)
+        return page
 
-    def test_unverified_hardware_actions_are_disabled_with_reason(self):
-        from ui.maintenance.maintenance_page import MaintenancePage
+    def test_waste_discharge_resets_an_and_not_tan(self):
+        page = self.page()
+        page.operation_combo.setCurrentText("Waste Discharge")
+        page.notes_edit.setText("5 burns")
+        page.record_button.click()
+        self.assertEqual(read_counts(), BurnCounts(0, 3))
+        self.assertEqual([page.table.item(0, c).text() for c in (1, 2, 3)],
+                         ["Waste Discharge", "Asha", "5 burns"])
+        entry = self.service.recent_entries()[0]
+        self.assertFalse(entry.hardware_performed)
 
-        service = MaintenanceService(self.session_factory)
-        page = MaintenancePage(service, database_path=self.database)
+    def test_other_maintenance_leaves_the_counters(self):
+        page = self.page()
+        page.operation_combo.setCurrentText("Lamp Test")
+        page.record_button.click()
+        self.assertEqual(read_counts(), BurnCounts(3, 3))
 
-        for operation in service.OPERATIONS:
-            button = page.operation_buttons[operation]
-            self.assertFalse(button.isEnabled())
-            self.assertIn("not available", button.toolTip().lower())
+    def test_tan_clear_asks_and_resets_tan_only(self):
+        page = self.page()
+        with patch(ASK, return_value=QMessageBox.StandardButton.No):
+            page.clear_button.click()
+        self.assertEqual(read_counts(), BurnCounts(3, 3))
+        with patch(ASK, return_value=QMessageBox.StandardButton.Yes):
+            page.clear_button.click()
+        self.assertEqual(read_counts(), BurnCounts(3, 0))
+        self.assertEqual(page.table.item(0, 3).text(), "TAN was 3")
 
-    def test_legacy_clock_is_not_shown_and_portable_package_controls_exist(self):
-        from ui.maintenance.maintenance_page import MaintenancePage
+    def test_operator_is_required(self):
+        page = self.page(operator=" ")
+        page.record_button.click()
+        self.assertEqual(page.table.rowCount(), 0)
+        self.assertIn("operator", page.status_label.text())
 
-        service = MaintenanceService(self.session_factory)
-        page = MaintenancePage(service, database_path=self.database)
+    def test_electrode_is_due_after_300_burns(self):
+        page = self.page()
+        self.assertIn("due in 297", page.electrode_label.text())
+        for _ in range(297):
+            count_burn()
+        page = self.page()
+        self.assertIn("now", page.electrode_label.text())
 
-        self.assertFalse(hasattr(page, "clock_label"))
-        self.assertFalse(any(label.text() == "OS clock:" for label in page.findChildren(type(page.status_label))))
-        self.assertTrue(hasattr(page, "export_package_path_edit"))
-        self.assertTrue(hasattr(page, "import_package_path_edit"))
 
-    def test_restore_requires_confirmation_dialog_before_mutation(self):
-        from ui.maintenance.maintenance_page import MaintenancePage
+class WorkerCountsBurnsTests(unittest.TestCase):
+    def run_worker(self, sequence):
+        from core.analysis import analysis_worker as module
 
-        service = MaintenanceService(self.session_factory)
-        page = MaintenancePage(service, database_path=self.database)
-        page.restore_path_edit.setText(str(self.database))
-        page._restore_source = self.database
+        worker = module.AnalysisWorker(1, {}, controller_factory=Mock())
+        worker._load_group_data = lambda: {"page_03_channel": []}
+        with patch.object(module, "SequenceEngine", return_value=Mock(
+            execute_full_sequence=sequence)), patch.object(
+                module, "run_blocked_reason", return_value=None):
+            worker.run()
 
-        with patch("ui.maintenance.maintenance_page.QMessageBox.question", return_value=page._no_button):
-            page._on_restore()
-
-        self.assertIn("confirmation", page.status_label.text().lower())
-
-    def test_manual_completion_action_persists_operator_confirmed_entry(self):
-        from ui.maintenance.maintenance_page import MaintenancePage
-
-        service = MaintenanceService(self.session_factory)
-        page = MaintenancePage(service, database_path=self.database)
-        page.manual_operation_combo.setCurrentText("Waste Discharge")
-        page.operator_edit.setText("Operator")
-        page.notes_edit.setPlainText("Observed and completed on instrument")
-
-        page._on_record_manual()
-
-        with self.session_factory() as session:
-            entry = session.query(MaintenanceJournalEntry).one()
-            self.assertEqual(entry.completion_mode, "manual_confirmed")
-            self.assertFalse(entry.hardware_performed)
-        self.assertIn("recorded", page.status_label.text().lower())
+    def test_each_finished_burn_counts_once_and_a_failed_one_does_not(self):
+        self.run_worker(Mock(return_value={}))
+        self.assertEqual(read_counts(), BurnCounts(1, 1))
+        self.run_worker(Mock(side_effect=RuntimeError("no answer")))
+        self.assertEqual(read_counts(), BurnCounts(1, 1))
 
 
 if __name__ == "__main__":

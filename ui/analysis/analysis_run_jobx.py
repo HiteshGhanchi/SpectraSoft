@@ -33,7 +33,7 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from ui.analysis.job_page_style import restyle_job_page
+from ui.analysis.job_page_style import restyle_job_page, show_burn_counters
 from core.analysis.job_channels import display_channels, job_channel_rows, load_master_names
 from ui.analysis.job_table import fill_content_table
 from core.analysis.correction_engine import CorrectionEngine
@@ -45,13 +45,14 @@ from core.persistence.models import (
     ResultCalculationSetting,
 )
 from core.persistence.result_repository import file_analysis_result
-from core.analysis.result_evaluation import evaluate_element_flags, evaluate_r_control
+from core.analysis.result_evaluation import result_flags
 from core.persistence.matrix_correction_repository import (
     get_active_matrix_correction_dicts,
     get_authoritative_matrix_correction_keys,
 )
 
 import csv
+from html import escape
 
 
 class JobXRunPage(QWidget):
@@ -71,10 +72,9 @@ class JobXRunPage(QWidget):
         # {"C": 0.1234, "SI": 0.6500, ...}
         self.results = []
 
+        self._filed = False
         self.element_names = []
 
-        self.an_count = 0
-        self.tan_count = 0
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -221,12 +221,10 @@ class JobXRunPage(QWidget):
 
         self.an_label = QLabel("AN: 0")
         self.an_label.setStyleSheet("font:9pt Arial; color:black;")
-        self.an_label.setVisible(False)
         footer_layout.addWidget(self.an_label)
 
         self.tan_label = QLabel("TAN: 0")
         self.tan_label.setStyleSheet("font:9pt Arial; color:black;")
-        self.tan_label.setVisible(False)
         footer_layout.addWidget(self.tan_label)
 
         footer_layout.addStretch()
@@ -320,7 +318,9 @@ class JobXRunPage(QWidget):
         row.addWidget(QLabel("Product:"))
         self.product_combo = QComboBox()
         self.product_combo.addItem("(none)", "")
-        self.product_combo.addItems(self.product_names)
+        for name in self.product_names:
+            self.product_combo.addItem(name, name)
+        self.product_combo.currentIndexChanged.connect(self._update_table)
         self.product_combo.setFixedWidth(180)
         row.addWidget(self.product_combo)
 
@@ -367,6 +367,7 @@ class JobXRunPage(QWidget):
         """
         Load element/display names from Page 3.
         """
+        self._filed = False
         self.element_names = []
         self.channel_rows = []
 
@@ -559,15 +560,28 @@ class JobXRunPage(QWidget):
             )
             return
 
-        num_burns = len(self.results)
-        num_cols = 2 + num_burns
-
+        averages = self._calculate_averages()
         fill_content_table(
             self.table,
             display_channels(self.channel_rows, self._display_element_names()),
             self.results,
-            self._calculate_averages(),
+            averages,
             self._format_value_for_element,
+            self._result_flags(averages),
+        )
+
+    def _result_flags(self, averages: dict) -> dict:
+        """H / L / Tr against the chosen product, and R against the R control."""
+        if not averages:
+            return {}
+        group_data = self._load_group_data_for_correction()
+        product = self.product_combo.currentData() or ""
+        return result_flags(
+            averages,
+            self.results,
+            group_data.get("page_10_product_specs", {}).get(product, {}),
+            group_data.get("page_11_r_control", {}),
+            best_two=False,
         )
 
     def _calculate_averages(self) -> dict:
@@ -589,8 +603,7 @@ class JobXRunPage(QWidget):
         return averages
 
     def _update_footer_counts(self):
-        self.an_label.setText(f"AN: {self.an_count}")
-        self.tan_label.setText(f"TAN: {self.tan_count}")
+        show_burn_counters(self)
 
     # =========================================================================
     # Actions
@@ -655,37 +668,12 @@ class JobXRunPage(QWidget):
         """
         Receive pre-correction intensities and calculate final content.
         """
-        if "intensities" in results:
-            pre_corrected = results["intensities"]
-        elif "raw_adc" in results:
-            pre_corrected = results["raw_adc"]
-        else:
-            pre_corrected = results
-
         final_content = self._apply_content_pipeline(results)
 
-        group_data = self._load_group_data_for_correction()
-        flags = evaluate_element_flags(
-            final_content,
-            group_data.get("page_10_product_specs", {}),
-        )
-        burn_values = {
-            element: [burn.get(element) for burn in self.results] + [final_content.get(element)]
-            for element in final_content
-        }
-        flags.update(
-            evaluate_r_control(
-                burn_values,
-                group_data.get("page_11_r_control", {}),
-            )
-        )
-
-        self.an_count += 1
-        self.tan_count += 1
         self._update_footer_counts()
 
         self.results.append(final_content)
-        self._last_flags = flags
+        self._filed = False
 
         self.st_counter.setText(f"Burn: {len(self.results)}")
         self._update_table()
@@ -727,6 +715,7 @@ class JobXRunPage(QWidget):
                 return
 
         self.results = []
+        self._filed = False
         self.st_counter.setText("Burn: —")
         self.sample_name.setEnabled(True)
         self._update_table()
@@ -735,6 +724,11 @@ class JobXRunPage(QWidget):
     def _on_file_result(self):
         if not self.results:
             QMessageBox.warning(self, "No Result", "Run at least one burn before filing.")
+            return
+        if self._filed:
+            QMessageBox.information(
+                self, "Already Filed", "This result is already filed. Run or reset first."
+            )
             return
         averages = self._calculate_averages()
         sample = self._current_sample_name()
@@ -750,11 +744,12 @@ class JobXRunPage(QWidget):
                 self.results,
                 averages,
                 averages,
-                getattr(self, "_last_flags", {}),
+                self._result_flags(averages),
                 method_snapshot,
             )
         finally:
             session.close()
+        self._filed = True
         self.status_label.setText(f"Filed Job X result for {sample}.")
 
     # =========================================================================
@@ -812,7 +807,8 @@ class JobXRunPage(QWidget):
         <body>
             <h1>{title}</h1>
             <p><b>Date:</b> {timestamp}</p>
-            <p><b>Sample:</b> {sample}</p>
+            <p><b>Sample:</b> {escape(sample)}</p>
+            <p><b>Product:</b> {escape(self.product_combo.currentData() or '-')}</p>
             <p><b>Burns:</b> {len(self.results)}</p>
 
             <table>

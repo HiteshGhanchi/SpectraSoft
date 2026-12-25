@@ -45,8 +45,6 @@ def make_page(sample="STD1", n=1):
     page.n_spin = Mock()
     page.n_spin.value.return_value = n
     page.index_edit = QLineEdit("run-1")
-    page.an_count = 0
-    page.tan_count = 0
     page._current_sample_name = lambda: sample
     page._load_group_data_for_correction = lambda: GROUP_DATA
     return page
@@ -68,6 +66,18 @@ class Job7PageTests(unittest.TestCase):
         )
 
         self.assertEqual(burn, {1: 5.0, 2: 8.0, 3: 12.0})
+
+    def test_next_standard_starts_with_an_empty_table(self):
+        page = make_page()
+        page.worker = None
+        page.results = [{1: 5.0, 2: 8.0}]
+        page._update_table()
+        self.assertEqual(page.table.item(0, 4).text(), "5.00000")
+
+        page._on_sample_changed(1)
+
+        self.assertIsNone(page.table.item(0, 4))
+        self.assertEqual(page.table.item(0, 3).text(), "Fe")
 
     def test_standard_is_filed_automatically_after_the_nth_burn(self):
         page = make_page(n=2)

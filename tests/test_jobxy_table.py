@@ -32,6 +32,7 @@ def make(cls, order):
     page.table = QTableWidget()
     page.status_label = QLabel()
     page._display_element_names = lambda: order
+    page._result_flags = lambda averages: {}
     page._format_value_for_element = lambda name, value: f"{float(value):.2f}"
     return page
 

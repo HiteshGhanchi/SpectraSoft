@@ -39,7 +39,7 @@ from PyQt6.QtGui import QTextDocument, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 from core.analysis.analysis_worker import AnalysisWorker
-from ui.analysis.job_page_style import restyle_job_page
+from ui.analysis.job_page_style import restyle_job_page, show_burn_counters
 from core.analysis.job_channels import (
     CHANNEL_COLUMNS,
     burn_table_data,
@@ -79,8 +79,6 @@ class Job4RunPage(QWidget):
         self.channel_rows = []
         self.sample_names = []
 
-        self.an_count = 0
-        self.tan_count = 0
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -465,6 +463,8 @@ class Job4RunPage(QWidget):
 
         headers, rows = burn_table_data(self.channel_rows, self._burns_by_ar())
 
+        # Cells without a value are not written, so old ones must go first.
+        self.table.clearContents()
         self.table.setRowCount(len(rows))
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
@@ -478,7 +478,7 @@ class Job4RunPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
-                    else Qt.AlignmentFlag.AlignRight
+                    else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                 )
                 self.table.setItem(row_index, col, item)
 
@@ -514,8 +514,7 @@ class Job4RunPage(QWidget):
         return averages
 
     def _update_footer_counts(self):
-        self.an_label.setText(f"AN: {self.an_count}")
-        self.tan_label.setText(f"TAN: {self.tan_count}")
+        show_burn_counters(self)
 
     # =========================================================================
     # Correction Path Before Page 7
@@ -603,8 +602,6 @@ class Job4RunPage(QWidget):
         """
         content_before_master = self._apply_pre_master_corrections(results)
 
-        self.an_count += 1
-        self.tan_count += 1
         self._update_footer_counts()
 
         self.results.append(content_before_master)

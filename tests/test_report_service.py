@@ -1,7 +1,7 @@
 import csv
 import io
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -13,6 +13,7 @@ from core.analysis.report_service import (
     ReportFilters,
     analytical_frequency,
     build_histogram,
+    content_texts,
     daily_report,
     export_results_csv,
     filter_results,
@@ -21,6 +22,11 @@ from core.analysis.report_service import (
     summarize_values,
     x_r_report,
 )
+
+
+def filed_at(*local):
+    """A local time the way SQLite keeps it: naive UTC."""
+    return datetime(*local).astimezone(timezone.utc).replace(tzinfo=None)
 
 
 class ReportServiceTests(unittest.TestCase):
@@ -52,7 +58,7 @@ class ReportServiceTests(unittest.TestCase):
                 {"FE": "OK"},
                 {"product_name": product, "method": {"curve": "v1"}},
             )
-            result.occurred_at = when
+            result.occurred_at = filed_at(*when.timetuple()[:5])
             self.results.append(result)
         self.session.commit()
 
@@ -116,13 +122,37 @@ class ReportServiceTests(unittest.TestCase):
         self.assertIn("curve", rows[0]["method_snapshot"])
 
     def test_reporting_day_uses_seven_am_boundary_and_inclusive_end_date(self):
-        self.results[0].occurred_at = datetime(2026, 1, 2, 6, 59)
-        self.results[1].occurred_at = datetime(2026, 1, 2, 7)
+        self.results[0].occurred_at = filed_at(2026, 1, 2, 6, 59)
+        self.results[1].occurred_at = filed_at(2026, 1, 2, 7)
         selected = filter_results(self.results, ReportFilters(start=date(2026, 1, 1), end=date(2026, 1, 1)))
         self.assertEqual([row.id for row in selected], [self.results[0].id])
         self.assertEqual(daily_report(selected)[0]["day"], "2026-01-01")
         with self.assertRaises(ValueError):
             filter_results(self.results, ReportFilters(start=date(2026, 1, 3), end=date(2026, 1, 1)))
+
+    def test_start_date_alone_means_that_one_day(self):
+        selected = filter_results(self.results, ReportFilters(start=date(2026, 1, 2)))
+        self.assertEqual([row.sample_name for row in selected], ["B-1"])
+
+    def test_question_mark_matches_any_character_of_the_sample_index(self):
+        def names(pattern):
+            rows = filter_results(self.results, ReportFilters(sample_name=pattern))
+            return sorted({row.sample_name for row in rows})
+        self.assertEqual(names("a????"), ["A-1"])
+        self.assertEqual(names("?-1"), ["A-1", "B-1", "C-1"])
+        self.assertEqual(names("-???"), [])
+        self.assertEqual(names("-1"), ["A-1", "B-1", "C-1"])
+
+    def test_product_filter_needs_the_whole_name(self):
+        self.assertEqual(filter_results(self.results, ReportFilters(product_name="P")), [])
+        self.assertEqual(len(filter_results(self.results, ReportFilters(product_name="p-1"))), 2)
+
+    def test_contents_are_written_in_page_8_format_with_their_marks(self):
+        result = self.results[0]
+        result.flags = {"FE": "H R"}
+        result.method_snapshot = {"page_08_display": {"rows": [
+            {"name": "Fe", "fig": "4", "deci": "2", "magn": "0"}]}}
+        self.assertEqual(content_texts(result), {"FE": "10.00 H R"})
 
     def test_missing_nonfinite_and_single_values_are_not_fabricated(self):
         self.results[0].final_concentrations = {}

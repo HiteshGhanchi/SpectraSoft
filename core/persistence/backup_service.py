@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 
+CORE_TABLE = "analytical_groups"  # in every SpectraSoft database
+
+
 class BackupError(RuntimeError):
     """Base class for backup and restore failures."""
 
@@ -223,11 +226,20 @@ class BackupService:
         return self.database_path.with_name(f"{self.database_path.stem}.pre-restore-{stamp}.db")
 
     def _validate_compatible_schema(self, source: Path) -> None:
-        """Reject unrelated or older databases missing current app columns."""
+        """Reject unrelated databases and tables without the current columns.
+
+        A table the backup does not have yet is fine: it was added to the
+        application later, and the caller creates it after the restore.
+        """
         self.validate_database(self.database_path)
         with closing(sqlite3.connect(self.database_path.as_uri() + "?mode=ro", uri=True)) as live:
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as candidate:
-                for (name,) in live.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+                list_tables = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                current = {name for (name,) in live.execute(list_tables)}
+                common = current & {name for (name,) in candidate.execute(list_tables)}
+                if not common or (CORE_TABLE in current and CORE_TABLE not in common):
+                    raise InvalidBackupError("This is not a SpectraSoft database")
+                for name in sorted(common):
                     quoted = '"' + name.replace('"', '""') + '"'
                     expected = {(row[1], row[2].upper(), row[5]) for row in live.execute(f"PRAGMA table_info({quoted})")}
                     actual = {(row[1], row[2].upper(), row[5]) for row in candidate.execute(f"PRAGMA table_info({quoted})")}

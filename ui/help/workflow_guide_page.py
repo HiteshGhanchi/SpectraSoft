@@ -47,8 +47,8 @@ information to the spectrometer.</p>
       <td>Assign the 32 channel slots to master ITG lines.</td></tr>
   <tr><td>ATT Settings</td><td>ATT value per selected ITG channel</td>
       <td>Store the production attenuator value used for the group.</td></tr>
-  <tr><td>Result Settings</td><td>Product, R control, optional result settings</td>
-      <td>Control result evaluation and reporting behavior.</td></tr>
+  <tr><td>Result Settings</td><td>Product limits, R control values</td>
+      <td>Mark results H, L, Tr or R in Jobs X and Y and in reports.</td></tr>
 </table>
 
 <h2>3. Identifier mapping used by the current code</h2>

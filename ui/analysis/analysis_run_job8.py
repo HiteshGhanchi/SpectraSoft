@@ -58,7 +58,7 @@ import csv
 # Manual 9.3: the number of analyses N can be set up to 21.
 MAX_BURNS = 21
 FILL_COLORS = {"blue": "#1a5fb4", "red": "#c01c28"}
-from ui.analysis.job_page_style import restyle_job_page
+from ui.analysis.job_page_style import restyle_job_page, show_burn_counters
 
 
 class Job8RunPage(QWidget):
@@ -77,8 +77,6 @@ class Job8RunPage(QWidget):
         self.channels = []
         self._filed = False
 
-        self.an_count = 0
-        self.tan_count = 0
 
         self.setAutoFillBackground(True)
         p = self.palette()
@@ -512,7 +510,7 @@ class Job8RunPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignCenter if col < len(CHANNEL_COLUMNS)
-                    else Qt.AlignmentFlag.AlignRight
+                    else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                 )
                 if col < len(CHANNEL_COLUMNS):
                     state = target_fill_state(by_ar.get(channel["ar_no"], {}))
@@ -562,8 +560,7 @@ class Job8RunPage(QWidget):
         return burn
 
     def _update_footer_counts(self):
-        self.an_label.setText(f"Burns this session: {self.an_count}")
-        self.tan_label.setText(f"TAN: {self.tan_count}")
+        show_burn_counters(self)
 
     # =========================================================================
     # Actions
@@ -646,8 +643,6 @@ class Job8RunPage(QWidget):
         self.progress_bar.setValue(percent)
 
     def _on_result(self, results: dict):
-        self.an_count += 1
-        self.tan_count += 1
         self._update_footer_counts()
 
         self.results.append(self._burn_from_result(results))

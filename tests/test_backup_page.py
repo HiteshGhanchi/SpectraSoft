@@ -70,6 +70,25 @@ class BackupPageTests(unittest.TestCase):
         self.assertEqual(len(copies), 1)
         self.assertEqual(names(copies[0]), ["OLD"])  # old data kept
 
+    def test_a_safety_copy_can_be_loaded_again(self):
+        copy = Path(self.tmp.name) / "before-load.db"
+        make_database(copy, ["EARLIER"])
+        page = self.page()
+        page._choose_open_path = lambda: str(copy)
+        page._on_import()
+        self.assertEqual(names(self.db), ["EARLIER"])
+        self.assertFalse(self.messages[-1][1])
+
+    def test_a_file_from_before_a_table_was_added_still_loads(self):
+        with closing(sqlite3.connect(self.db)) as connection:
+            connection.execute("CREATE TABLE burn_counters (id INTEGER PRIMARY KEY)")
+        old = Path(self.tmp.name) / "old.db"
+        make_database(old, ["OLD"])
+        page = self.page()
+        page._choose_open_path = lambda: str(old)
+        page._on_import()
+        self.assertEqual(names(self.db), ["OLD"])
+
     def test_declining_the_warning_changes_nothing(self):
         page = self.page()
         page._choose_save_path = lambda: str(self.package)

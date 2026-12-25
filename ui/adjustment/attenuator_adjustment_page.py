@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.maintenance.emission_counter import count_burn
 from core.adjustment.service import (
     ADJUSTMENT_GUIDE,
     AdjustmentHistory,
@@ -188,6 +189,7 @@ class AdjustmentWorker(QObject):
                     att_value,
                     on_phase=self.phase_changed.emit,
                 )
+                count_burn()
                 self.reading_ready.emit(reading)
                 self._stop_event.wait(0.2)
         except Exception as exc:

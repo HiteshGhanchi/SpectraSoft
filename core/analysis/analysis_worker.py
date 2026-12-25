@@ -30,6 +30,7 @@ from core.analysis.channel_identity import (
     channel_result_key,
     normalized_channel_rows,
 )
+from core.maintenance.emission_counter import count_burn
 from core.persistence.database import get_session
 from core.persistence.models import AnalyticalGroup
 from core.persistence.working_curve_repository import get_active_coefficients
@@ -165,6 +166,7 @@ class AnalysisWorker(QThread):
                 page3_data=channel_rows,
                 progress_cb=lambda s, p: self.progress.emit(s, p)
             )
+            count_burn()
 
             if self._abort:
                 self.error.emit("Aborted by user.")
