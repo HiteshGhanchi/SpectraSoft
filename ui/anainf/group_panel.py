@@ -7,7 +7,10 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QFrame, QMessageBox, QLineEdit, QDialog, QHBoxLayout)
 from PyQt6.QtCore import Qt
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from core.persistence.database import get_session
+from core.persistence.group_repository import count_results, create_group, delete_group
 from core.persistence.models import AnalyticalGroup
 
 
@@ -214,13 +217,7 @@ class GroupPanel(QWidget):
                 return
 
             # Create new group
-            g = AnalyticalGroup(
-                name=name,
-                display_order=0
-            )
-            session.add(g)
-            session.commit()
-            session.refresh(g)
+            g = create_group(session, name)
 
             # Add to list and reload sorted
             self._all_groups.append(g)
@@ -249,26 +246,41 @@ class GroupPanel(QWidget):
             )
             return
 
+        session = get_session()
+        try:
+            results = count_results(session, gid)
+        finally:
+            session.close()
+
+        text = (
+            f"Delete '{name}' with its pages, standards, working curves, "
+            "matrix corrections and settings?"
+        )
+        if results:
+            text += f"\n\nIts {results} saved analysis result(s) are deleted too."
+        text += "\n\nThis cannot be undone."
+
         # Confirm
         if QMessageBox.question(
             self,
             "Delete",
-            f"Delete '{name}'? Cannot be undone.",
+            text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         ) != QMessageBox.StandardButton.Yes:
             return
 
         session = get_session()
         try:
-            g = session.get(AnalyticalGroup, gid)
-            if g:
-                session.delete(g)
-                session.commit()
+            delete_group(session, gid)
 
             # Remove from local list
             self._all_groups = [grp for grp in self._all_groups if grp.id != gid]
             self._populate_list(self._all_groups)
             self.main_window._show_home_content()
 
+        except SQLAlchemyError as e:
+            QMessageBox.critical(
+                self, "Delete", f"'{name}' could not be deleted:\n{e}"
+            )
         finally:
             session.close()

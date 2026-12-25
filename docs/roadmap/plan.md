@@ -812,7 +812,12 @@ correction coefficients to page 6.
   curve should clear that element's matrix coefficients to 0.0 (manual 7.3 (7)),
   which the app does not do; the intensity of a standard cannot be edited on the
   Regression page (manual 7.3 (5), -0.1 = unused).
-- Chemical Standards page has no tests.
+- Chemical Standards follows the manual 7.1 table (channels down, standards
+  across, registration order, 10-character names) and has tests. A rename keeps
+  the Job 7 intensities and FLAG marks; a delete removes them.
+- Deleting an analytical group now deletes everything it owns, and a new group
+  starts empty even when it gets the id of a deleted one
+  (`core/persistence/group_repository.py`).
 
 ### Review checklist
 - [ ] Curve formula and coefficients match 7.3.
